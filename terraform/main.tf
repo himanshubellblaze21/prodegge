@@ -138,7 +138,14 @@ resource "aws_iam_role_policy" "lambda_policy" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat(var.bedrock_role_arn == "" ? [] : [
+      {
+        # The evaluator's model lives in another account (Claude Haiku).
+        Effect   = "Allow"
+        Action   = ["sts:AssumeRole"]
+        Resource = var.bedrock_role_arn
+      }
+    ], [
       {
         Effect = "Allow"
         Action = [
@@ -190,7 +197,7 @@ resource "aws_iam_role_policy" "lambda_policy" {
         ]
         Resource = "arn:aws:logs:*:*:*"
       }
-    ]
+    ])
   })
 }
 
@@ -269,6 +276,8 @@ resource "aws_lambda_function" "transcription" {
       TRANSCRIPTS_BUCKET     = aws_s3_bucket.transcripts.id
       DYNAMODB_TABLE         = aws_dynamodb_table.evaluations.id
       EVALUATION_LAMBDA_NAME = "${var.project_name}-evaluation-${var.environment}"
+      TRANSCRIBE_VOCABULARY_HI = var.enable_transcribe_vocabulary ? aws_transcribe_vocabulary.hindi[0].vocabulary_name : ""
+      TRANSCRIBE_VOCABULARY_EN = var.enable_transcribe_vocabulary ? aws_transcribe_vocabulary.english[0].vocabulary_name : ""
     }
   }
 
@@ -290,7 +299,10 @@ resource "aws_lambda_function" "evaluation" {
       TRANSCRIPTS_BUCKET        = aws_s3_bucket.transcripts.id
       REPORTS_BUCKET            = aws_s3_bucket.reports.id
       DYNAMODB_TABLE            = aws_dynamodb_table.evaluations.id
-      BEDROCK_MODEL_ID          = "apac.amazon.nova-pro-v1:0"
+      BEDROCK_MODEL_ID          = var.bedrock_model_id
+      BEDROCK_ROLE_ARN          = var.bedrock_role_arn
+      BEDROCK_REGION            = var.bedrock_region
+      EVALUATION_MODE           = var.evaluation_mode
       EXCEL_GENERATOR_LAMBDA_ARN = aws_lambda_function.excel_generator.arn
     }
   }

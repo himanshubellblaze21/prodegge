@@ -109,8 +109,13 @@ scoring = handler.calculate_scores({'items': items, '_duration_secs': 600}, 'BM_
 check("BM applicable is always 100", scoring['total_applicable'], 100.0)
 expected_scored = first_three[0]['pts'] + first_three[1]['pts'] / 2.0
 check("Yes + Half scored correctly", scoring['total_scored'], float(expected_scored))
-check("score is rounded to whole number",
-      scoring['total_score'], float(round(expected_scored / 100 * 100)))
+# Excel's ROUND sends halves away from zero (4.5 -> 5); Python's round() would
+# give 4. The sheet is the reference (Prodigee review P8: 34.5 must be 35).
+check("score is rounded like Excel ROUND", scoring['total_score'],
+      float(handler.excel_round(expected_scored / 100 * 100)))
+check("excel_round 34.5 -> 35", handler.excel_round(34.5), 35.0)
+check("excel_round 38.5 -> 39", handler.excel_round(38.5), 39.0)
+check("excel_round 40.4 -> 40", handler.excel_round(40.4), 40.0)
 
 print("\ncalculate_scores — BCM section C: legacy drops it without other income, v1 never does")
 bcm_criteria, _, _ = handler.get_config('BCM_PHYSICAL_PD', '0')
@@ -152,11 +157,26 @@ for bad in ('Half', 'No', 'N/A'):
     s = handler.calculate_scores({'items': downgraded, '_duration_secs': 600}, 'BM_AUDIO_FI')
     check(f"one MUST at {bad} -> NOT ACCEPTED", s['grade'], 'NOT ACCEPTED')
 
-print("\ncalculate_scores — duration grace window")
-# BM nominal window is 5-15 min; the grace window must accept a 15:36 call that
-# the old hard cutoff rejected outright.
+print("\ncheck_validity — the template's length / same-day / audible gate, applied as written")
+# Prodigee review P1: FI-1 (4.0 min) and RCM-2 (21.4 min) had passed under a
+# 3-minute grace window. The template limits are applied exactly.
 scoring = handler.calculate_scores({'items': all_yes, '_duration_secs': 936}, 'BM_AUDIO_FI')
-check("15:36 BM call accepted", scoring['recording_invalid'], False)
+check("15:36 BM call rejected (limit 15 min)", scoring['recording_invalid'], True)
+check("FI-1 4.0 min BM rejected", handler.check_validity('BM_AUDIO_FI', None, 240)['valid'], False)
+check("BM 5.0 min accepted", handler.check_validity('BM_AUDIO_FI', None, 300)['valid'], True)
+check("RCM-2 21.4 min rejected", handler.check_validity('RCM_AUDIO_PD', None, 1284)['valid'], False)
+check("RCM-1 18.6 min accepted", handler.check_validity('RCM_AUDIO_PD', None, 1116)['valid'], True)
+check("BCM 7.1 min rejected", handler.check_validity('BCM_PHYSICAL_PD', None, 426)['valid'], False)
+v = handler.check_validity('RCM_AUDIO_PD', None, 840, same_day='No')
+check("not same day -> invalid", v['valid'], False)
+check("same day unknown -> reported, not guessed",
+      handler.check_validity('RCM_AUDIO_PD', None, 840)['checks']['same_day'], 'Not known')
+v = handler.check_validity('RCM_AUDIO_PD', None, 840, same_day='Yes',
+                           audibility={'both_sides_audible': 'No', 'reason': '9 questions unanswered'})
+check("RCM customer side inaudible -> invalid", v['valid'], False)
+check("BCM has no audibility check",
+      handler.check_validity('BCM_PHYSICAL_PD', None, 1000)['checks']['audible'], 'n/a')
+check("invalid verdict names the reason", 'length 15.6 min' in scoring['verdict'], True)
 scoring = handler.calculate_scores({'items': all_yes, '_duration_secs': 60}, 'BM_AUDIO_FI')
 check("1 min BM call still rejected", scoring['recording_invalid'], True)
 
@@ -251,7 +271,7 @@ RICH = ('यह कॉल रिकॉर्ड हो रही है। ल�
         'स्टॉक गिना। फोटो अपलोड की। सेल डीड और पट्टा देखा। कोर्ट केस नहीं है। नाच मैंडेट पर सहमति। '
         'क्लीन ट्रैक रिवॉर्ड बताया। सैंक्शन केएफएस डिस्बर्समेंट बताया। फाइल फॉरवर्ड करता हूँ, अप्रूव। '
         'यह फ्रेश लोन है, कोई बीटी नहीं।')
-for ver in ('0', '1'):
+for ver in ('0', '1', '2'):
     for ct in ('BCM_PHYSICAL_PD', 'BM_AUDIO_FI', 'RCM_AUDIO_PD'):
         crit, _, _ = handler.get_config(ct, ver)
         rules = handler.required_utterances(ct, ver)
@@ -301,6 +321,15 @@ for ver in _sc.registry()['versions']:
 check("v1 MUST counts match the V2.1 rulebooks (BCM 9 / BM 12 / RCM 11)",
       [sum(c['must'] for c in handler.get_config(ct, '1')[0])
        for ct in ('BCM_PHYSICAL_PD', 'BM_AUDIO_FI', 'RCM_AUDIO_PD')], [9, 12, 11])
+check("v2 MUST counts match the BCM V2.2 / BM, RCM V2.1 rulebooks (BCM 10 / BM 12 / RCM 11)",
+      [sum(c['must'] for c in handler.get_config(ct, '2')[0])
+       for ct in ('BCM_PHYSICAL_PD', 'BM_AUDIO_FI', 'RCM_AUDIO_PD')], [10, 12, 11])
+check("v2 BCM adds D5 Comfortable EMI as a 4-point MUST item",
+      [(c['pts'], c['must']) for c in handler.get_config('BCM_PHYSICAL_PD', '2')[0] if c['id'] == 'D5'],
+      [(4, True)])
+for ct in ('BM_AUDIO_FI', 'RCM_AUDIO_PD'):
+    check(f"v2 {ct}: criteria unchanged from v1",
+          handler.get_config(ct, '2')[0], handler.get_config(ct, '1')[0])
 
 print("\nExcel value caching — the score must be readable without recalculating")
 # A formula written by openpyxl has no cached result, so every viewer that does
@@ -361,7 +390,7 @@ except Exception as e:  # pragma: no cover - environment without openpyxl
     excel_handler = None
 
 if excel_handler is not None:
-    for ver in ('0', '1'):
+    for ver in ('0', '1', '2'):
         for ct in ('BCM_PHYSICAL_PD', 'BM_AUDIO_FI', 'RCM_AUDIO_PD'):
             eval_crit, eval_pts, eval_names = handler.get_config(ct, ver)
             xl_crit, xl_pts, xl_names = excel_handler.get_config(ct, ver)
@@ -382,7 +411,7 @@ import subprocess as _sp
 _r = _sp.run([sys.executable, os.path.join(os.path.dirname(__file__), '..', 'scorecards', 'build_rubric.py'),
               '--check'], capture_output=True, text=True)
 check("every rubric.json is rebuilt from its templates + rules", _r.returncode, 0)
-check("current version is v1", _sc.current_version(), '1')
+check("current version is v2", _sc.current_version(), '2')
 check("unrecorded version resolves to legacy", _sc.resolve_version(None), '0')
 check("unknown version resolves to legacy", _sc.resolve_version('99'), '0')
 check("recorded version kept", _sc.resolve_version('1'), '1')
@@ -403,6 +432,15 @@ check("v1 prompt carries the absence rule", 'SAYS SO clearly' in p1, True)
 check("v1 prompt flags absence-eligible criteria", p1.count('counts as fully covered → Yes'), len(sec_c))
 check("v1 prompt carries per-criterion guidance", 'How to score:' in p1, True)
 check("legacy prompt keeps the V2.0 wording", 'V2.0 Simple framework' in p0 and 'SAYS SO' not in p0, True)
+
+# v2 mixes client versions: each call type's prompt names its own.
+for ct, want in (('BCM_PHYSICAL_PD', 'V2.2'), ('BM_AUDIO_FI', 'V2.1'), ('RCM_AUDIO_PD', 'V2.1')):
+    c2, _, n2 = handler.get_config(ct, '2')
+    p2 = handler.build_section_prompt('T', ct, 'D', [c for c in c2 if c['sec'] == 'D'], n2['D'], 1200, {}, '2')
+    check(f"v2 {ct} prompt names the {want} framework", f'{want} Simple framework' in p2, True)
+c2, _, n2 = handler.get_config('BCM_PHYSICAL_PD', '2')
+p2 = handler.build_section_prompt('T', 'BCM_PHYSICAL_PD', 'D', [c for c in c2 if c['sec'] == 'D'], n2['D'], 1200, {}, '2')
+check("v2 BCM section D prompt asks about the comfortable EMI", 'COMFORTABLE EMI' in p2 and "BCM's own estimate" in p2, True)
 
 # Re-check: a verified explicit statement of absence goes to Yes only on an
 # absence-eligible criterion; anything else found is still capped at Half.

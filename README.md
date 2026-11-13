@@ -92,7 +92,7 @@ API Lambda              — REST endpoints for frontend (status, download, histo
 
 **No formula reliance in Excel** — openpyxl saves formulas as strings but doesn't evaluate them. All values (points, section subtotals, total score, grade band, verdict, repayment snapshot, gap report) are computed in Python and written as plain values.
 
-**Versioned scorecards** — criteria, points, MUST flags and scoring rules are not hardcoded: they come from `scorecards/` (see [scorecards/README.md](scorecards/README.md)). The current version is **v1** (client V2.1 Simple, `templates_version_1.0/`). Every evaluation stores its `scorecard_version`, the UI shows it, and the Excel/PDF is written into that version's template — older evaluations stay on the Legacy (V2.0) scorecard.
+**Versioned scorecards** — criteria, points, MUST flags and scoring rules are not hardcoded: they come from `scorecards/` (see [scorecards/README.md](scorecards/README.md)). The current version is **v2** (client BCM V2.2 Simple in `templates_version_2.0/`; BM and RCM V2.1 Simple in `templates_version_1.0/`). Every evaluation stores its `scorecard_version`, the UI shows it, and the Excel/PDF is written into that version's template — older evaluations stay on the Legacy (V2.0) scorecard.
 
 ## Testing — run these before every deploy
 
@@ -329,6 +329,7 @@ aws lambda update-function-code --function-name audio-pd-evaluation-dev --zip-fi
 
 # Scorecard templates: each version's S3 keys are listed in scorecards/registry.json
 aws s3 cp templates_version_1.0/BCM_PD_Audio_Scorecard_V2.1_Simple.xlsx s3://audio-pd-reports-dev/scorecards/v1/bcm_pd_scorecard.xlsx
+aws s3 cp templates_version_2.0/BCM_PD_Audio_Scorecard_V2.2_Simple.xlsx s3://audio-pd-reports-dev/scorecards/v2/bcm_pd_scorecard.xlsx
 ```
 
 ## Environment Variables

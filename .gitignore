@@ -85,3 +85,6 @@ reprocess_snapshot.json
 # Prodigee_new_template/), never in the repository.
 sample-evaluations/
 Prodigee_new_template/
+# Local Haiku version's scored evaluations, and the review of its results
+local-haiku/data/
+Haiku_Evaluator_Corrections_All_Recordings.docx

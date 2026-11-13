@@ -108,9 +108,11 @@ export function scoreColor(score: number) {
 // (scorecards/registry.json in the backend). Records from before versioning
 // carry none and were scored on the client's V2.0 scorecards.
 
-const CLIENT_SCORECARD: Record<string, string> = {
+// A version can mix client versions per call type (v2 only changed BCM).
+const CLIENT_SCORECARD: Record<string, string | Record<string, string>> = {
   '0': 'V2.0 Simple',
   '1': 'V2.1 Simple',
+  '2': { BCM_PHYSICAL_PD: 'V2.2 Simple', BM_AUDIO_FI: 'V2.1 Simple', RCM_AUDIO_PD: 'V2.1 Simple' },
 }
 
 export function scorecardVersion(ev: { scorecard_version?: unknown }): string {
@@ -122,8 +124,9 @@ export function scorecardLabel(version: string) {
   return version === '0' ? 'Legacy' : `v${version}`
 }
 
-export function scoredOn(version: string) {
-  const client = CLIENT_SCORECARD[version]
+export function scoredOn(version: string, callType?: string) {
+  const entry = CLIENT_SCORECARD[version]
+  const client = typeof entry === 'string' ? entry : entry?.[callType ?? '']
   const name = version === '0' ? 'the legacy scorecard' : `scorecard ${scorecardLabel(version)}`
   return `Scored on ${name}${client ? ` (client ${client})` : ''}`
 }

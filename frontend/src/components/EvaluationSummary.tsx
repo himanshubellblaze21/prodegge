@@ -129,7 +129,7 @@ export default function EvaluationSummary({ evaluationId, base }: { evaluationId
             </Typography>
           )}
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
-            {scoredOn(scorecardVersion(ev))}
+            {scoredOn(scorecardVersion(ev), ev.call_type)}
           </Typography>
         </Box>
       </Stack>

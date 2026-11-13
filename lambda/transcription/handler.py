@@ -15,6 +15,28 @@ RECORDINGS_BUCKET  = os.environ['RECORDINGS_BUCKET']
 TRANSCRIPTS_BUCKET = os.environ['TRANSCRIPTS_BUCKET']
 DYNAMODB_TABLE     = os.environ['DYNAMODB_TABLE']
 
+# Custom vocabularies (Prodigee review M10): field terms Transcribe mishears —
+# Prodigee ("फ्रॉड जी"), CRIF, CIBIL, BT, patta, JLG, the lender names. One per
+# language, created from transcribe-vocabulary/ (see terraform/transcribe.tf).
+VOCABULARY = {lang: os.environ.get(env) for lang, env in
+              (('hi-IN', 'TRANSCRIBE_VOCABULARY_HI'), ('en-IN', 'TRANSCRIBE_VOCABULARY_EN'))
+              if os.environ.get(env)}
+# Stereo call recordings carry the officer and the customer on separate
+# channels, which separates the voices far better than diarisation (P2).
+CHANNEL_IDENTIFICATION = os.environ.get('TRANSCRIBE_CHANNEL_IDENTIFICATION') == '1'
+
+
+def transcription_settings() -> dict:
+    """Speaker separation and vocabulary options for start_transcription_job."""
+    if CHANNEL_IDENTIFICATION:
+        settings = {'ChannelIdentification': True}
+    else:
+        settings = {'ShowSpeakerLabels': True, 'MaxSpeakerLabels': 3, 'ChannelIdentification': False}
+    extra = {'Settings': settings}
+    if VOCABULARY:
+        extra['LanguageIdSettings'] = {lang: {'VocabularyName': name} for lang, name in VOCABULARY.items()}
+    return extra
+
 
 def lambda_handler(event, context):
     print(f"Transcription V2.5: {json.dumps(event)}")
@@ -51,11 +73,7 @@ def lambda_handler(event, context):
             Media={'MediaFileUri': media_uri},
             IdentifyLanguage=True,
             LanguageOptions=['hi-IN', 'en-IN', 'en-US'],
-            Settings={
-                'ShowSpeakerLabels': True,
-                'MaxSpeakerLabels': 3,
-                'ChannelIdentification': False,
-            },
+            **transcription_settings(),
             OutputBucketName=TRANSCRIPTS_BUCKET,
             OutputKey=f"transcribe-jobs/{evaluation_id}/",
         )
@@ -158,6 +176,30 @@ def lambda_handler(event, context):
         return {'statusCode': 500, 'body': json.dumps({'error': str(e)})}
 
 
+def _channel_segments(channel_labels: dict, gap: float = 1.5) -> list:
+    """
+    Segments from a channel-identified job: words of one channel run together
+    until that channel pauses for more than `gap` seconds or the other channel
+    speaks. Labels are ch_0 / ch_1, as Transcribe names the channels.
+    """
+    words = []
+    for ch in channel_labels.get('channels', []):
+        for i in ch.get('items', []):
+            if i.get('type') == 'pronunciation' and i.get('start_time'):
+                words.append((float(i['start_time']), float(i['end_time']), ch['channel_label'],
+                              i['alternatives'][0]['content']))
+    words.sort()
+    segments = []
+    for start, end, label, word in words:
+        last = segments[-1] if segments else None
+        if last and last['speaker'] == label and start - last['end'] <= gap:
+            last['end'] = end
+            last['text'] += ' ' + word
+        else:
+            segments.append({'start': start, 'end': end, 'speaker': label, 'text': word})
+    return segments
+
+
 def _format_transcript(data: dict, language_code: str) -> dict:
     results   = data['results']
     full_text = results['transcripts'][0]['transcript']
@@ -177,16 +219,17 @@ def _format_transcript(data: dict, language_code: str) -> dict:
             ]
             if words:
                 segments.append({'start': s, 'end': e, 'speaker': spk, 'text': ' '.join(words)})
+    elif 'channel_labels' in results:
+        segments = _channel_segments(results['channel_labels'])
     else:
         segments.append({'start': 0.0, 'end': 0.0, 'speaker': 'spk_0', 'text': full_text})
 
+    # Neutral labels only. Which voice is the officer and which the customer
+    # is decided by the evaluation (from what each one says), not guessed
+    # from the order the voices appear: that had labelled the customer's
+    # answers "RCM" on BM calls (Prodigee review P2).
     unique = list(dict.fromkeys(s['speaker'] for s in segments))
-    if len(unique) == 1:
-        speaker_map = {unique[0]: 'BCM'}
-    elif len(unique) == 2:
-        speaker_map = {unique[0]: 'RCM', unique[1]: 'Customer'}
-    else:
-        speaker_map = {sp: f'Speaker_{i+1}' for i, sp in enumerate(unique)}
+    speaker_map = {sp: f'Speaker {i + 1}' for i, sp in enumerate(unique)}
 
     return {
         'transcript': full_text, 'segments': segments,

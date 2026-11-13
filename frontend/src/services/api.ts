@@ -24,6 +24,10 @@ export async function uploadRecording(
     applicationId: string
     customerName: string
     callType: string
+    officerName?: string
+    callDate?: string
+    fileLastModified?: number
+    pragati?: Record<string, string>
   },
   onProgress?: (progress: number) => void
 ) {
@@ -34,6 +38,10 @@ export async function uploadRecording(
       application_id: metadata.applicationId,
       customer_name: metadata.customerName,
       call_type: metadata.callType,
+      officer_name: metadata.officerName,
+      call_date: metadata.callDate,
+      file_last_modified: metadata.fileLastModified,
+      pragati: metadata.pragati,
     })
 
     const { evaluation_id, cached, upload_url } = presignedResponse.data
@@ -231,7 +239,7 @@ function buildTranscriptText(
   const segments: any[] = data?.segments || []
   const body = segments.length
     ? segments.map((seg) =>
-        `[${formatTimestamp(seg.start)}] ${speakerName(data.speakers, seg.speaker)}: ${(seg.text || '').trim()}`)
+        `[${formatTimestamp(seg.start)}] ${seg.role || speakerName(data.speakers, seg.speaker)}: ${(seg.text || '').trim()}`)
     : [String(data?.transcript || '')]
 
   return [...header, '', ...body, ''].join(String.fromCharCode(13, 10))

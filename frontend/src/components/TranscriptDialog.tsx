@@ -55,8 +55,11 @@ export default function TranscriptDialog({
   }, [open, target.evaluationId])
 
   const segments: any[] = data?.segments || []
+  // A line's role (Officer / Customer / Third voice) comes from the
+  // evaluation; before evaluation only the voice number is known.
+  const who = (s: any) => s.role || s.speaker
   const speakerIds = useMemo(
-    () => Array.from(new Set(segments.map((s) => s.speaker).filter(Boolean))),
+    () => Array.from(new Set(segments.map(who).filter(Boolean))),
     [segments]
   )
   const visible = useMemo(() => {
@@ -145,7 +148,7 @@ export default function TranscriptDialog({
         {visible.length > 0 && (
           <Box sx={{ bgcolor: 'background.paper', borderRadius: 2, border: 1, borderColor: 'divider', overflow: 'hidden' }}>
             {visible.map((seg, i) => {
-              const color = SPEAKER_COLORS[Math.max(0, speakerIds.indexOf(seg.speaker)) % SPEAKER_COLORS.length]
+              const color = SPEAKER_COLORS[Math.max(0, speakerIds.indexOf(who(seg))) % SPEAKER_COLORS.length]
               return (
                 <Box
                   key={`${seg.start}-${i}`}
@@ -165,7 +168,7 @@ export default function TranscriptDialog({
                       {formatTimestamp(seg.start)}
                     </Typography>
                     <Typography variant="caption" fontWeight={700} sx={{ color }} noWrap>
-                      {speakerName(data.speakers, seg.speaker)}
+                      {seg.role || speakerName(data.speakers, seg.speaker)}
                     </Typography>
                   </Stack>
                   <Typography variant="body2" sx={{ lineHeight: 1.7 }}>

@@ -9,6 +9,11 @@ template, so a result never changes meaning when the client updates a sheet.
 |---------|--------|-------------------|-----------|
 | 0       | Legacy | V2.0 Simple       | `Audio Assessment and Scoring/` |
 | 1       | v1     | V2.1 Simple       | `templates_version_1.0/` |
+| 2       | v2     | BCM V2.2 Simple; BM, RCM V2.1 Simple | BCM `templates_version_2.0/`, BM and RCM `templates_version_1.0/` |
+
+A version can mix client versions: `client_versions` in `registry.json` names
+each call type's own, and the prompt quotes it. v2 only changes BCM (new MUST
+item D5 Comfortable EMI); BM and RCM reuse the v1 templates and S3 keys.
 
 Evaluations stored before versioning have no `scorecard_version` and are Legacy.
 

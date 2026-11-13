@@ -151,6 +151,15 @@ def format_evidence(item: dict) -> str:
     quote = (item.get('evidence') or '').strip()
     if not quote:
         return ''
+    # The same line cited for several elements is shown once (P8: FI-1 E3
+    # showed one quote five times).
+    parts, seen = [], set()
+    for p in (x.strip() for x in quote.split(' | ')):
+        key = ' '.join(p.lower().split())
+        if p and key not in seen:
+            seen.add(key)
+            parts.append(p)
+    quote = ' | '.join(parts)
     # The evaluator occasionally pastes a long passage; keep the cell readable.
     # The full quote is always preserved in evaluation-result.json.
     if len(quote) > 280:
@@ -162,6 +171,23 @@ def format_evidence(item: dict) -> str:
         who = f" {speaker}" if speaker else ''
         return f'[{ts}]{who} "{quote}"'
     return f'[time not located] "{quote}" — could not be matched to the recording; verify manually'
+
+
+CALL_TYPE_NAMES = {'BCM_PHYSICAL_PD': 'BCM Physical PD', 'BM_AUDIO_FI': 'BM Audio FI',
+                   'RCM_AUDIO_PD': 'RCM Audio PD'}
+
+
+def evaluator_label(result: dict, call_type: str) -> str:
+    """E7 'Evaluator': which recording type and model scored it (P8 — every
+    sheet said "Prodigee Audio PD", including the BM FI and RCM ones)."""
+    model = str(result.get('evaluator_model') or '')
+    model = ('Claude Haiku 4.5' if 'haiku-4-5' in model else
+             'Claude ' + model.split('anthropic.')[-1].split('-v')[0] if 'anthropic' in model else
+             model.split('.')[-1].split('-v')[0] or 'AI')
+    label = f"AI evaluation — {CALL_TYPE_NAMES.get(call_type, call_type)} ({model})"
+    if result.get('prompt_version'):
+        label += f", rules {result['prompt_version']}"
+    return label
 
 
 def write_evidence_header(ws, col: str, row: int, width: float = 60):
@@ -355,11 +381,14 @@ def fill_scorecard(ws, result: dict, derived: dict, criteria: list, call_type: s
     cannot be known from the audio, and asserting it was a documented mistake.
     """
     header = result.get('header', {})
-    evaluated_at = result.get('evaluated_at', datetime.utcnow().isoformat())
+    # B7 is the date of the PD / call, never the date the evaluation ran
+    # (Prodigee review P4: every scorecard showed the run date).
+    call_date = header.get('call_date')
     try:
-        date_str = datetime.fromisoformat(evaluated_at.replace('Z', '')).strftime('%d-%b-%Y')
-    except Exception:
-        date_str = datetime.utcnow().strftime('%d-%b-%Y')
+        date_str = datetime.fromisoformat(call_date).strftime('%d-%b-%Y') if call_date and \
+            call_date != 'Not known' else 'Not known'
+    except ValueError:
+        date_str = str(call_date)
 
     safe_set(ws, 'B4', header.get('application_id', 'N/A'))
     safe_set(ws, 'B5', header.get('customer_name', 'N/A'))
@@ -371,16 +400,30 @@ def fill_scorecard(ws, result: dict, derived: dict, criteria: list, call_type: s
     if dur_secs:
         safe_set(ws, 'E4', round(dur_secs / 60, 1))
 
+    # E5: uploaded the same day as the call — known only when the call date
+    # was entered on upload or read from the file; otherwise left blank.
+    same_day = (result.get('same_day') or {}).get('same_day') or header.get('same_day')
+    if same_day in ('Yes', 'No'):
+        safe_set(ws, 'E5', same_day)
+
     e6_input = e6_input or ('other_income' if call_type == 'BCM_PHYSICAL_PD' else 'both_sides_audible')
     if e6_input == 'other_income':
         # Legacy BCM templates compute "=100-IF(E6=\"No\",10,0)" from this;
         # from v1 the cell is informational and section C is always scored.
         safe_set(ws, 'E6', 'Yes' if result.get('other_income', True) else 'No')
-    elif (result.get('speaker_count') or 0) >= 2 and (result.get('transcript_chars') or 0) > 500:
-        # Both sides audible: two speakers were transcribed at length.
-        safe_set(ws, 'E6', 'Yes')
+    else:
+        # Both sides audible: from the speaker check (unanswered officer
+        # questions), not from a count of voices (Prodigee review P2).
+        # "Partly" / "Not known" leave the cell blank: the template then asks a
+        # reviewer to fill it, rather than the sheet asserting either answer.
+        audible = (result.get('audibility') or {}).get('both_sides_audible')
+        if audible in ('Yes', 'No'):
+            safe_set(ws, 'E6', audible)
+        elif audible is None and (result.get('speaker_count') or 0) >= 2 \
+                and (result.get('transcript_chars') or 0) > 500:
+            safe_set(ws, 'E6', 'Yes')            # results from before the speaker check
 
-    safe_set(ws, 'E7', 'AI evaluation (Prodigee Audio PD)')
+    safe_set(ws, 'E7', evaluator_label(result, call_type))
 
     # ── Item rows: the mark, the note and the evidence only ──────────────────
     item_rows = find_item_rows(ws)
@@ -391,7 +434,9 @@ def fill_scorecard(ws, result: dict, derived: dict, criteria: list, call_type: s
     for cid, row in item_rows.items():
         item = items_by_id.get(cid, {})
         safe_set(ws, f'E{row}', item.get('score', 'No'))
-        safe_set(ws, f'G{row}', (item.get('note') or '')[:250])
+        # The evaluator writes notes of at most 25 words; never cut one here
+        # (P7: 51 notes were cut mid-word at 250 characters).
+        safe_set(ws, f'G{row}', item.get('note') or '')
         safe_set(ws, f"{EVIDENCE_COL['scorecard']}{row}", format_evidence(item))
         filled += 1
 
@@ -441,23 +486,53 @@ def write_red_flags_block(ws, result: dict, last_item_row: int):
             cell.font = Font(bold=True)
     row += 1
 
-    if not flags:
-        cell = ws.cell(row=row, column=1)
-        if not isinstance(cell, MergedCell):
-            cell.value = 'None detected'
-        return
-
-    for f in flags:
-        for col, val in ((1, f.get('code', '')),
-                         (2, f"{f.get('title','')} — {f.get('detail','')}".strip(' —')),
-                         (3, f.get('timestamp', '')),
-                         (4, f.get('evidence', ''))):
-            cell = ws.cell(row=row, column=col)
+    def put(r, values, bold=False):
+        for col, val in values:
+            cell = ws.cell(row=r, column=col)
             if not isinstance(cell, MergedCell):
                 cell.value = val
                 cell.alignment = Alignment(wrap_text=True, vertical='top')
+                if bold:
+                    cell.font = Font(bold=True)
+
+    if not flags:
+        put(row, ((1, 'None detected'),))
+        row += 1
+    for f in flags:
+        put(row, ((1, f.get('code', '')),
+                  (2, f"{f.get('title','')} — {f.get('detail','')}".strip(' —')),
+                  (3, f.get('timestamp', '')),
+                  (4, f.get('evidence', ''))))
         row += 1
     print(f"  Red flags written: {len(flags)}")
+
+    # The template's warning-sign list, each one marked (R3).
+    signs = result.get('warning_signs') or []
+    if signs:
+        row += 1
+        put(row, ((1, 'TEMPLATE WARNING SIGNS — checked on this recording'),), bold=True)
+        row += 1
+        put(row, ((1, 'Code'), (2, 'Result'), (3, ''), (4, 'Reason')), bold=True)
+        row += 1
+        for s in signs:
+            put(row, ((1, s.get('code', '')), (2, s.get('status', '')), (4, s.get('note', ''))))
+            row += 1
+
+    # The recording gate, with the reason when it fails (P1, P2).
+    validity = result.get('validity') or {}
+    if validity:
+        row += 1
+        put(row, ((1, 'RECORDING CHECKS'),), bold=True)
+        row += 1
+        checks = validity.get('checks', {})
+        lo, hi = validity.get('limits_minutes') or ('', '')
+        put(row, ((1, 'Length'), (2, checks.get('length', '')), (4, f'Template: {lo}-{hi} min')))
+        put(row + 1, ((1, 'Same day'), (2, checks.get('same_day', '')),
+                      (4, (result.get('same_day') or {}).get('source', ''))))
+        put(row + 2, ((1, 'Both sides audible'), (2, checks.get('audible', '')),
+                      (4, (result.get('audibility') or {}).get('reason', ''))))
+        put(row + 3, ((1, 'Valid'), (2, 'Yes' if validity.get('valid') else 'No'),
+                      (4, '; '.join(validity.get('reasons', [])))))
 
 
 def cache_formula_values(xlsx_bytes: bytes, sheet_name: str, values: dict) -> bytes:
@@ -534,6 +609,22 @@ def _escape(s: str) -> str:
     return (str(s).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;'))
 
 
+def recording_valid_text(result: dict) -> str:
+    """
+    What the template's own "Recording valid" formula shows for the inputs
+    we wrote — E4 length, E5 same day, E6 audible — so a preview pane and
+    desktop Excel agree. A blank input makes the template ask for it.
+    """
+    validity = result.get('validity')
+    if not validity:                      # results from before the gate existed
+        return 'YES' if not result.get('scoring', {}).get('recording_invalid') else 'NO — not accepted'
+    checks = validity.get('checks', {})
+    needed = ['length', 'same_day'] + (['audible'] if checks.get('audible') not in (None, 'n/a') else [])
+    if any(checks.get(k) not in ('Yes', 'No') for k in needed):
+        return 'Fill length & same-day' if len(needed) == 2 else 'Fill length, same-day and audible'
+    return 'YES' if all(checks.get(k) == 'Yes' for k in needed) else 'NO — not accepted'
+
+
 def build_cached_values(ws, result: dict, derived: dict, criteria: list) -> dict:
     """The Scorecard values we already know, keyed by cell reference."""
     crit_map = {c['id']: c for c in criteria}
@@ -555,8 +646,7 @@ def build_cached_values(ws, result: dict, derived: dict, criteria: list) -> dict
         'must_count':      len(musts),
         'must_list':       ', '.join(musts) if musts else 'None',
         'result':          derived['verdict'],
-        'recording_valid': 'YES' if not result.get('scoring', {}).get('recording_invalid') else
-                           'NO — not accepted',
+        'recording_valid': recording_valid_text(result),
     }
     for key, val in mapping.items():
         if key in summary:

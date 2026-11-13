@@ -91,7 +91,10 @@ def build(version: str) -> dict:
         if total != 100:
             raise ValueError(f'v{version} {ct}: sections add to {total}, not 100')
 
-        out['call_types'][ct] = {
+        # A version can mix client versions (v2: BCM V2.2, BM and RCM V2.1).
+        if ct in meta.get('client_versions', {}):
+            out['call_types'][ct] = {'client_version': meta['client_versions'][ct]}
+        out['call_types'].setdefault(ct, {}).update({
             'template_s3_key': tmpl['s3_key'],
             'template_source': tmpl['source'],
             'type_note': r['type_note'],
@@ -105,7 +108,7 @@ def build(version: str) -> dict:
             'general_rules': r.get('general_rules', []),
             'red_flags': r['red_flags'],
             'criteria': criteria,
-        }
+        })
     return out
 
 

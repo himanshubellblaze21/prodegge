@@ -1,9 +1,10 @@
 """
 Evaluation Lambda — Prodigee Finance Audio PD
 Three call types, each scored against the rubric of the current scorecard
-version (see scorecards/registry.json). v1 = client V2.1 Simple:
+version (see scorecards/registry.json). v2 = client BCM V2.2 Simple, BM and
+RCM V2.1 Simple:
 
-BCM_PHYSICAL_PD : 35 items, 7 sections (A–G), 100 points
+BCM_PHYSICAL_PD : 36 items, 7 sections (A–G), 100 points
 BM_AUDIO_FI     : 25 items, 7 sections (A–G), 100 points
 RCM_AUDIO_PD    : 35 items, 9 sections (A–I), 100 points
 
@@ -12,10 +13,10 @@ MUST items (★): any Half or No → recording NOT ACCEPTED regardless of score
 Pass: 75+ with all MUST items full
 Excellent: 90+
 """
-import json, boto3, os, re, time
+import difflib, json, boto3, os, re, time, unicodedata
 from botocore.config import Config
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Tuple
 
 try:
@@ -32,19 +33,53 @@ except ImportError:  # running from the repo (tests / tools), not the Lambda zip
 # which used to be published as a 0/100 verdict. Ride out throttling rather
 # than producing a wrong answer — the Lambda has a 900s budget and a normal
 # evaluation uses 30-80s of it.
-bedrock_runtime = boto3.client(
-    'bedrock-runtime',
-    region_name=os.environ.get('AWS_REGION', 'ap-south-1'),
-    config=Config(read_timeout=300, connect_timeout=60,
-                  retries={'max_attempts': 10, 'mode': 'adaptive'})
-)
+#
+# The evaluator model may live in another AWS account (Claude Haiku is not
+# enabled in every account): BEDROCK_ROLE_ARN names a role there that this
+# Lambda assumes for Bedrock only. Without it the Lambda's own role is used.
+_BEDROCK_CONFIG  = Config(read_timeout=300, connect_timeout=60,
+                          retries={'max_attempts': 10, 'mode': 'adaptive'})
+BEDROCK_REGION   = os.environ.get('BEDROCK_REGION') or os.environ.get('AWS_REGION', 'ap-south-1')
+BEDROCK_ROLE_ARN = os.environ.get('BEDROCK_ROLE_ARN', '')
+bedrock_runtime = boto3.client('bedrock-runtime', region_name=BEDROCK_REGION, config=_BEDROCK_CONFIG)
+_bedrock_assumed_at = 0.0
 s3_client = boto3.client('s3')
 dynamodb  = boto3.resource('dynamodb')
 
 TRANSCRIPTS_BUCKET = os.environ['TRANSCRIPTS_BUCKET']
 REPORTS_BUCKET     = os.environ['REPORTS_BUCKET']
 DYNAMODB_TABLE     = os.environ['DYNAMODB_TABLE']
-BEDROCK_MODEL_ID   = os.environ.get('BEDROCK_MODEL_ID', 'apac.amazon.nova-pro-v1:0')
+BEDROCK_MODEL_ID   = os.environ.get('BEDROCK_MODEL_ID', 'global.anthropic.claude-haiku-4-5-20251001-v1:0')
+
+# "live": a recording that fails the template's validity gate (length, same
+# day, audible) is answered "Record / call again" and not scored.
+# "test": it is scored in full, with the gate result shown alongside.
+EVALUATION_MODE = os.environ.get('EVALUATION_MODE', 'test').strip().lower()
+
+# Prodigee's rules for the evaluator, sent as the system prompt on every call.
+# Kept in a file so they can be reviewed and edited outside the code.
+_RULES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'evaluator_rules.md')
+try:
+    with open(_RULES_PATH, encoding='utf-8') as _f:
+        EVALUATOR_RULES = _f.read().strip()
+except OSError:
+    EVALUATOR_RULES = ''
+PROMPT_VERSION = __import__('hashlib').sha1(EVALUATOR_RULES.encode('utf-8')).hexdigest()[:10]
+
+
+def _runtime():
+    """The bedrock-runtime client, re-assuming the cross-account role before
+    its credentials (1 hour) run out on a warm Lambda container."""
+    global bedrock_runtime, _bedrock_assumed_at
+    if BEDROCK_ROLE_ARN and time.time() - _bedrock_assumed_at > 45 * 60:
+        creds = boto3.client('sts').assume_role(
+            RoleArn=BEDROCK_ROLE_ARN, RoleSessionName='audio-pd-evaluator')['Credentials']
+        bedrock_runtime = boto3.client(
+            'bedrock-runtime', region_name=BEDROCK_REGION, config=_BEDROCK_CONFIG,
+            aws_access_key_id=creds['AccessKeyId'], aws_secret_access_key=creds['SecretAccessKey'],
+            aws_session_token=creds['SessionToken'])
+        _bedrock_assumed_at = time.time()
+    return bedrock_runtime
 
 # Shortest transcript worth evaluating. The shortest legitimate real recording
 # seen so far is a ~2.5 min BM call at ~1,400 chars, so this only catches
@@ -371,13 +406,19 @@ def detect_call_type(transcript: str, speaker_count: int, manual: str,
 
 # ── Bedrock call ──────────────────────────────────────────────────────────────
 def call_bedrock(prompt: str, label: str, temperature: float = 0.0) -> str:
-    body = {"messages":[{"role":"user","content":[{"text":prompt}]}],
-            "inferenceConfig":{"max_new_tokens":MAX_OUTPUT_TOKENS,"temperature":temperature,"top_p":0.9}}
+    # Converse works for every Bedrock model. Claude rejects temperature and
+    # top_p together, so top_p is only sent to the models that used it.
+    inference = {'maxTokens': MAX_OUTPUT_TOKENS, 'temperature': temperature}
+    if 'anthropic' not in BEDROCK_MODEL_ID:
+        inference['topP'] = 0.9
+    kwargs = {'modelId': BEDROCK_MODEL_ID, 'inferenceConfig': inference,
+              'messages': [{'role': 'user', 'content': [{'text': prompt}]}]}
+    if EVALUATOR_RULES:
+        kwargs['system'] = [{'text': EVALUATOR_RULES}]
     if INTER_CALL_DELAY:
         time.sleep(INTER_CALL_DELAY)      # stay under the Bedrock rate quota
     print(f"[{label}] Calling Bedrock — {len(prompt)} chars")
-    r = bedrock_runtime.invoke_model(modelId=BEDROCK_MODEL_ID, body=json.dumps(body))
-    resp = json.loads(r['body'].read())
+    resp = _runtime().converse(**kwargs)
     text = resp['output']['message']['content'][0]['text']
     stop = resp.get('stopReason','?')
     print(f"[{label}] stop={stop}, output={len(text)} chars")
@@ -478,12 +519,26 @@ def normalise_score(value) -> str:
 # and cannot be hallucinated. A quote that can't be located is reported as
 # unverified rather than being dressed up with a number.
 
+_DEV_DIGITS = str.maketrans('०१२३४५६७८९', '0123456789')
+# Spoken filler that Transcribe writes in all sorts of places ("सिर कस्टमर").
+_FILLERS = {'सर', 'सिर', 'sir'}
+
+
 def _norm_text(s: str) -> str:
+    """
+    Text as compared for evidence: the same words always normalise the same
+    way, whichever way Transcribe or the model happened to write them —
+    Unicode composition, nukta (ज़ / ज), chandrabindu vs anusvara, Devanagari
+    digits, "₹2,74,000" vs "274000", punctuation, and the filler "सर / सिर".
+    """
     if not isinstance(s, str):
         return ''
-    s = s.lower()
-    s = re.sub(r'[।|,\.\?!"\'`\-—–:;()\[\]{}]+', ' ', s)
-    return re.sub(r'\s+', ' ', s).strip()
+    s = unicodedata.normalize('NFC', s).lower().translate(_DEV_DIGITS)
+    s = s.replace('़', '').replace('ँ', 'ं')
+    s = re.sub('[​-‍﻿]', '', s)
+    s = re.sub(r'(?<=\d),(?=\d)', '', s).replace('₹', ' ')
+    s = re.sub(r'[।|,\.\?!"\'`\-—–:;()\[\]{}…]+', ' ', s)
+    return ' '.join(t for t in s.split() if t not in _FILLERS)
 
 
 def format_timestamp(seconds) -> str:
@@ -494,129 +549,168 @@ def format_timestamp(seconds) -> str:
     return f"{total // 60:02d}:{total % 60:02d}"
 
 
-def verify_evidence(quote: str, segments: list) -> dict:
+# The transcript as one stream of normalised words, each remembering the
+# original word and the segment it came from. Built once per transcript.
+_STREAMS = []
+
+
+def _token_stream(segments: list) -> dict:
+    for cached in _STREAMS:
+        if cached['segments'] is segments and cached['n'] == len(segments):
+            return cached
+    orig, norm, seg = [], [], []
+    for n, s in enumerate(segments):
+        for raw in (s.get('text') or '').split():
+            # A word that normalises to several pieces keeps its original
+            # spelling on the first piece only, so it is not repeated.
+            for k, piece in enumerate(_norm_text(raw).split()):
+                orig.append(raw if k == 0 else '')
+                norm.append(piece)
+                seg.append(n)
+    counts = {}
+    for t in norm:
+        counts[t] = counts.get(t, 0) + 1
+    stream = {'segments': segments, 'n': len(segments), 'orig': orig, 'norm': norm,
+              'seg': seg, 'counts': counts}
+    _STREAMS.insert(0, stream)
+    del _STREAMS[4:]
+    return stream
+
+
+def _find_exact(q: list, norm: list) -> list:
+    first, n = q[0], len(q)
+    return [i for i in range(len(norm) - n + 1) if norm[i] == first and norm[i:i + n] == q]
+
+
+def _find_near(q: list, stream: dict):
+    """
+    Best near-exact location of q: the same words in the same order with at
+    most a few differing (a transliterated name, one mis-heard word). This is
+    word-for-word matching with tolerance for transcription variants — not
+    the loose "most of the words appear somewhere" match that let a model's
+    own summary pass as a quote.
+    """
+    norm, counts, n = stream['norm'], stream['counts'], len(q)
+    if n < 6:
+        return 0.0, None
+    starts = set()
+    for k, t in enumerate(q):
+        if counts.get(t, 0) and counts[t] <= 40:
+            starts.update(j - k for j, x in enumerate(norm) if x == t)
+    best, at = 0.0, None
+    for s in starts:
+        if s < 0 or s >= len(norm):
+            continue
+        window = norm[s:s + n + 2]
+        matched = sum(b.size for b in difflib.SequenceMatcher(None, q, window, autojunk=False)
+                      .get_matching_blocks())
+        if n - matched <= 3 and matched / n > best:
+            best, at = matched / n, s
+    return (best, at) if best >= 0.85 else (0.0, None)
+
+
+def _span_text(stream: dict, start: int, end: int) -> str:
+    return ' '.join(w for w in stream['orig'][start:end] if w)
+
+
+def verify_evidence(quote: str, segments: list, min_words: int = 0) -> dict:
     """
     Locate `quote` in the diarised segments.
 
-    Returns {'timestamp', 'verified', 'match': <how it matched>, 'speaker'}.
-    'timestamp' is always taken from segment data, never from the model.
+    Returns {'timestamp', 'verified', 'match', 'speaker', 'quote_used'}.
+    'timestamp' is always taken from segment data, never from the model, and
+    'quote_used' is the transcript's own words for the located passage.
 
-    A criterion often names several distinct sub-facts (e.g. "family income,
-    who runs it, how it is verified"), and a single 40-word quote cannot carry
-    proof for all of them when the recording covers them in different, widely
-    separated sentences. The section prompt is allowed to cite several short
-    quotes for one criterion, joined with " | " — each part is verified
-    independently here, and the item is treated as verified (using the
-    earliest-occurring part's timestamp) as soon as ANY part checks out, so a
-    model does not lose credit for extra elements just because one of several
-    quoted fragments does not match exactly.
+    With min_words, a quote that is found but shorter than that is widened
+    with the words around it (the officer's question before a short answer),
+    so a correct point does not lose its evidence for being briefly quoted.
+
+    A criterion often names several distinct sub-facts, and the section
+    prompt may cite several short quotes joined with " | ". Each part is
+    verified on its own, and the item is verified as soon as ANY part checks
+    out (using the earliest part's timestamp).
     """
-    blank = {'timestamp': '', 'verified': False, 'match': 'none', 'speaker': ''}
+    blank = {'timestamp': '', 'verified': False, 'match': 'none', 'speaker': '', 'quote_used': ''}
     if not quote or not segments:
         return blank
 
     if ' | ' in quote:
         parts = [p.strip() for p in quote.split(' | ') if p.strip()]
         if len(parts) > 1:
-            results = [verify_evidence(p, segments) for p in parts]
+            results = [verify_evidence(p, segments, min_words) for p in parts]
             verified = [r for r in results if r['verified']]
             if verified:
                 def _secs(r):
                     m = re.match(r'(\d+):(\d+)', r['timestamp'] or '')
                     return int(m.group(1)) * 60 + int(m.group(2)) if m else float('inf')
                 best = min(verified, key=_secs)
-                return {**best, 'match': f"multi({len(verified)}/{len(parts)})-{best['match']}"}
-            # none of the parts verified — fall through and try the whole
-            # string as one quote as a last resort.
+                return {**best, 'match': f"multi({len(verified)}/{len(parts)})-{best['match']}",
+                        'quote_used': ' | '.join(r['quote_used'] for r in verified)}
+            # none of the parts verified — try the whole string as one quote.
 
-    q = _norm_text(quote)
-    # Too short to be proof. A two-word phrase like "गाय भैंस" occurs all over a
-    # transcript, so the timestamp it resolves to would point at an arbitrary
-    # occurrence rather than the moment that earned the marks. The prompt asks
-    # for 10-25 words, so genuine evidence clears this easily.
-    if len(q) < MIN_EVIDENCE_CHARS or len(q.split()) < MIN_EVIDENCE_TOKENS:
+    q = _norm_text(quote).split()
+    stream = _token_stream(segments)
+    norm = stream['norm']
+    if not q or not norm:
+        return blank
+
+    # Too short to be proof on its own: a two-word phrase like "गाय भैंस"
+    # occurs all over a transcript. Allowed only when widening was asked for
+    # and the words occur exactly once, so the location is not a guess.
+    short = len(' '.join(q)) < MIN_EVIDENCE_CHARS or len(q) < MIN_EVIDENCE_TOKENS
+    if short and not (min_words and len(q) >= 2):
         return {**blank, 'match': 'too-short'}
 
-    normed = [(_norm_text(s.get('text', '')), s) for s in segments]
+    def hit(start, end, how):
+        if min_words and end - start < min_words:
+            need = min_words - (end - start)
+            start = max(0, start - need)
+            end = min(len(norm), max(end, start + min_words))
+        s = segments[stream['seg'][start]]
+        return {'timestamp': format_timestamp(s.get('start')), 'verified': True, 'match': how,
+                'speaker': s.get('role') or s.get('speaker', ''),
+                'quote_used': _span_text(stream, start, end)}
 
-    def hit(seg, how):
-        return {'timestamp': format_timestamp(seg.get('start')), 'verified': True,
-                'match': how, 'speaker': seg.get('speaker', '')}
+    def located(i, n, how):
+        # The timestamp is where the quoted words begin, even after widening.
+        r = hit(i, i + n, how)
+        s = segments[stream['seg'][i]]
+        r['timestamp'] = format_timestamp(s.get('start'))
+        r['speaker'] = s.get('role') or s.get('speaker', '')
+        return r
 
-    # 1. Quote sits inside a single segment. If the same words occur in more
-    #    than one place, say so — the first occurrence is returned, but the
-    #    reviewer should know the location is not unique.
-    exact_hits = [seg for nt, seg in normed if nt and q in nt]
-    if exact_hits:
-        how = 'exact' if len(exact_hits) == 1 else f'exact-x{len(exact_hits)}'
-        return hit(exact_hits[0], how)
+    exact = _find_exact(q, norm)
+    if exact:
+        if short and len(exact) > 1:
+            return {**blank, 'match': 'too-short'}
+        i = exact[0]
+        how = 'exact' if len(exact) == 1 else f'exact-x{len(exact)}'
+        if stream['seg'][i] != stream['seg'][i + len(q) - 1]:
+            how = 'exact-span'
+        return located(i, len(q), how)
+    if short:
+        return {**blank, 'match': 'too-short'}
 
-    # 2. Quote spans consecutive segments — search the joined text and map the
-    #    match offset back to the segment it starts in.
-    offsets, parts, pos = [], [], 0
-    for nt, seg in normed:
-        offsets.append((pos, seg))
-        parts.append(nt)
-        pos += len(nt) + 1
-    joined = ' '.join(parts)
-    idx = joined.find(q)
-    if idx != -1:
-        start_seg = offsets[0][1]
-        for off, seg in offsets:
-            if off <= idx:
-                start_seg = seg
-            else:
-                break
-        return hit(start_seg, 'exact-span')
+    # The model sometimes pastes a long passage instead of a short quote.
+    # Anchor on its opening words and keep only the part that really matches.
+    if len(q) > 12:
+        head = _find_exact(q[:12], norm)
+        if head:
+            i, n = head[0], 12
+            while n < len(q) and i + n < len(norm) and norm[i + n] == q[n]:
+                n += 1
+            return located(i, n, 'exact-head')
 
-    # 3. The model sometimes pastes a long passage spanning many segments
-    #    instead of the short quote it was asked for. Anchor on the opening
-    #    words — the timestamp should mark where the quoted passage begins.
-    head = ' '.join(q.split()[:12])
-    if len(head) >= MIN_EVIDENCE_CHARS and head != q:
-        for nt, seg in normed:
-            if nt and head in nt:
-                return hit(seg, 'exact-head')
-        idx = joined.find(head)
-        if idx != -1:
-            start_seg = offsets[0][1]
-            for off, seg in offsets:
-                if off <= idx:
-                    start_seg = seg
-                else:
-                    break
-            return hit(start_seg, 'exact-head-span')
-
-    # 4. Transcribe output and the model's copy can differ slightly (numerals,
-    #    fillers). Fall back to best token overlap over windows of consecutive
-    #    segments, sized to the length of the quote.
-    q_tokens = set(q.split())
-    if not q_tokens:
-        return blank
-    # A long quote legitimately spans many segments, so widen the window rather
-    # than declaring it unverifiable.
-    max_window = max(3, min(12, len(q.split()) // 8 + 1))
-    best_ratio, best_seg = 0.0, None
-    for i in range(len(normed)):
-        for window in range(1, max_window + 1):
-            if i + window > len(normed):
-                break
-            tokens = set(' '.join(nt for nt, _ in normed[i:i + window]).split())
-            if not tokens:
-                continue
-            ratio = len(q_tokens & tokens) / len(q_tokens)
-            if ratio > best_ratio:
-                best_ratio, best_seg = ratio, normed[i][1]
-    if best_seg is not None and best_ratio >= 0.6:
-        return hit(best_seg, f'fuzzy-{best_ratio:.2f}')
-
+    ratio, at = _find_near(q, stream)
+    if at is not None:
+        return located(at, len(q), f'near-{ratio:.2f}')
     return blank
 
 
 # The scoring prompts show the model a "[MM:SS] spk_0: words" transcript, and
 # models sometimes paste that prefix into a quote. Strip it before matching.
-_LINE_PREFIX = re.compile(r'\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]\s*(?:spk_\d+|speaker[_ ]?\d+)?\s*:?\s*',
-                          re.I)
+_LINE_PREFIX = re.compile(r'\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]\s*(?:spk_\d+|speaker[_ ]?\d+|'
+                          r'officer(?:\s*\([a-z]+\))?|customer|third voice)?\s*:?\s*', re.I)
 
 
 def clean_quote(quote) -> str:
@@ -637,6 +731,47 @@ _DOCUMENT_CHECK = re.compile(r'\bcam\b|pd report|technical report|bureau|within\
 
 def _long_enough(quote: str) -> bool:
     return len(_norm_text(quote).split()) >= MIN_ELEMENT_TOKENS
+
+
+# A correct quote shorter than this is widened with the words around it.
+QUOTE_MIN_WORDS = 8
+
+# Words of internal process that must never reach a field officer's note.
+_INTERNAL_NOTE = re.compile(r're-?check|audit|element|quote check|cited words|capped|evaluator|'
+                            r'pass \d|found on re|mark reduced', re.I)
+NOTE_MAX_WORDS = 25
+
+
+def add_internal_note(item: dict, text: str):
+    """Reviewer-only detail: stored with the result, not printed on the sheet."""
+    item.setdefault('internal_notes', []).append(text[:400])
+
+
+def set_verify_manually(item: dict, note: str):
+    item['verify_manually'] = True
+    item['note'] = note
+
+
+def clean_note(note: str, score: str) -> str:
+    """
+    The note as field staff see it: one line, at most 25 words, plain words,
+    no internal audit text, never cut mid-word (Prodigee review, P7).
+    """
+    text = re.sub(r'\s+', ' ', str(note or '')).strip()
+    # Drop bracketed internal remarks the pipeline used to append.
+    text = re.sub(r'\[[^\]]*\]', '', text).strip()
+    if _INTERNAL_NOTE.search(text):
+        sentences = [s.strip() for s in re.split(r'(?<=[.;])\s+', text) if s.strip()]
+        text = ' '.join(s for s in sentences if not _INTERNAL_NOTE.search(s)).strip()
+    if not text:
+        text = 'All covered.' if score == 'Yes' else 'Not shown clearly in the recording — verify manually.'
+    words = text.split()
+    if len(words) > NOTE_MAX_WORDS:
+        cut = ' '.join(words[:NOTE_MAX_WORDS])
+        # End on a clause boundary when there is one, else on a whole word.
+        m = re.match(r'(.{20,}[.;,:—])', cut)
+        text = (m.group(1) if m else cut).rstrip(' ,;:—')
+    return text
 
 
 # Element statuses that credit a criterion.
@@ -666,16 +801,21 @@ def score_from_elements(item: dict, criterion: dict, segments: list) -> dict:
         item.pop('elements', None)
         return item
     absence_ok = bool(criterion.get('absence_counts'))
-    checked, quotes, dropped = [], [], []
+    checked, quotes, dropped, not_found = [], [], [], []
     for e in elements:
         status = str(e.get('status', 'missing')).strip().lower().replace(' ', '_')
         if status not in ('covered', 'partial', 'stated_absent', 'missing'):
             status = 'missing'
         quote = clean_quote(e.get('quote'))
-        ev = verify_evidence(quote, segments) if quote and status != 'missing' else \
-            {'verified': False, 'timestamp': '', 'match': 'none', 'speaker': ''}
+        ev = verify_evidence(quote, segments, min_words=QUOTE_MIN_WORDS) \
+            if quote and status != 'missing' else \
+            {'verified': False, 'timestamp': '', 'match': 'none', 'speaker': '', 'quote_used': ''}
+        if ev['verified']:
+            quote = ev['quote_used']          # the transcript's own words
         if status != 'missing' and not (ev['verified'] and _long_enough(quote)):
             dropped.append(str(e.get('element', ''))[:60])
+            if quote and not ev['verified'] and ev['match'] != 'too-short':
+                not_found.append(str(e.get('element', ''))[:60])
             status = 'missing'
         if status == 'stated_absent' and not absence_ok:
             status = 'partial'
@@ -689,10 +829,15 @@ def score_from_elements(item: dict, criterion: dict, segments: list) -> dict:
     item['elements'] = checked
     derive_from_elements(item)
     if dropped:
+        # Kept for review, never shown to field staff in the note.
         item['unverified_elements'] = dropped
-        note = (item.get('note') or '').strip()
-        item['note'] = (f"{note} [cited words not found in the recording for: "
-                        f"{', '.join(dropped)}]").strip()[:250]
+        add_internal_note(item, f"cited words not found in the recording for: {', '.join(dropped)}")
+    if not_found:
+        # A quote that is not in the transcript is not evidence of anything,
+        # so the mark built on it cannot stand (Prodigee review, P5).
+        item['score'] = 'No'
+        item['evidence'] = ''
+        set_verify_manually(item, 'Verify manually: quoted words not found in the recording.')
     return item
 
 
@@ -704,7 +849,14 @@ def derive_from_elements(item: dict) -> dict:
     credited = sum(1 for e in checked if e['status'] in _CREDIT)
     touched = credited + sum(1 for e in checked if e['status'] in _PARTIAL)
     item['score'] = 'Yes' if credited == len(checked) else ('Half' if touched else 'No')
-    item['evidence'] = ' | '.join(e['quote'] for e in checked if e['status'] != 'missing' and e['quote'])
+    # Each distinct quote once — one line cited for five elements is one line.
+    quotes, seen = [], set()
+    for e in checked:
+        key = _norm_text(e['quote'])
+        if e['status'] != 'missing' and e['quote'] and key not in seen:
+            seen.add(key)
+            quotes.append(e['quote'])
+    item['evidence'] = ' | '.join(quotes)
     return item
 
 
@@ -939,6 +1091,281 @@ def classify_call_type(transcript: str, speaker_count: int, manual: str,
 # completing a rejection.
 def type_note(call_type: str, version: str = None) -> str:
     return get_rubric(call_type, version).get('type_note', '')
+
+
+# ── Speaker roles and audibility (Prodigee review P2, M2) ─────────────────────
+#
+# Transcribe's diarisation labels voices spk_0 / spk_1 / spk_2 with no idea
+# who is who, and on these calls it routinely files the customer's answers
+# under the officer's label (FI-1: 25 of 28 lines labelled as the officer) and
+# a third voice under the customer's. Every "who said it" judgement — the
+# customer must state the amount, income and loans himself — rests on getting
+# this right, so it is settled once, before scoring, and the transcript the
+# scoring passes read says Officer / Customer / Third voice.
+OFFICER_LABEL = {'BCM_PHYSICAL_PD': 'BCM', 'BM_AUDIO_FI': 'BM', 'RCM_AUDIO_PD': 'RCM'}
+ROLE_NAMES = ('Officer', 'Customer', 'Third voice')
+
+
+def build_speaker_roles_prompt(numbered: str, call_type: str) -> str:
+    officer = OFFICER_LABEL.get(call_type, 'officer')
+    return f"""You are preparing a Prodigee Finance {call_type} recording for evaluation.
+The {officer} (the Prodigee officer) {'records himself narrating his visit' if call_type == 'BCM_PHYSICAL_PD'
+    else 'calls the customer and asks the questions'}. Speech-to-text labelled the voices spk_0,
+spk_1, ... automatically, and those labels are often wrong.
+
+Decide WHO is speaking:
+- "Officer"     = the Prodigee {officer}: asks the questions, explains the product and process.
+- "Customer"    = the borrower answering.
+- "Third voice" = anyone else: a family member, another officer (e.g. the BCM joining an RCM call),
+                  someone prompting the customer or answering for him.
+
+1. Map each spk label to its usual role.
+2. List the lines whose words clearly belong to a different role than their label's (a question
+   from the officer filed under the customer's label, the customer's answer under the officer's).
+   Judge by the words: who is asking, who is answering.
+3. List every line where a THIRD VOICE speaks, and what it says (one short phrase).
+4. Audibility: list the officer's questions that have NO audible answer from the customer in the
+   transcript (the next lines go straight on to another question, or only the officer speaks).
+   A bare "हाँ" / "जी" to a question that needed a figure or a name counts as answered only for a
+   yes / no question. Count the officer's questions in total.
+
+TRANSCRIPT (each line: "L<number> [MM:SS] <label>: words"):
+{numbered}
+
+Return ONLY valid JSON (no markdown fences):
+{{
+  "speakers": {{"spk_0": "Officer|Customer|Third voice"}},
+  "line_roles": [{{"line": 12, "role": "Customer"}}],
+  "third_voice": [{{"line": 40, "says": "<short phrase>"}}],
+  "officer_questions_total": <number>,
+  "unanswered": [{{"line": 18, "topic": "<what was asked, e.g. loan amount>"}}],
+  "both_sides_audible": "Yes|Partly|No",
+  "reason": "<one sentence>"
+}}"""
+
+
+def assign_speaker_roles(segments: list, call_type: str) -> dict:
+    """
+    Give every segment a 'role' (Officer / Customer / Third voice) and work
+    out whether the customer's side of the call is audible.
+
+    Returns the audibility record. Segments are changed in place; their raw
+    'speaker' label is kept beside the role.
+    """
+    officer = OFFICER_LABEL.get(call_type, 'officer')
+    lines = [(n, s) for n, s in enumerate(segments) if (s.get('text') or '').strip()]
+    labels = sorted({s.get('speaker') for _, s in lines if s.get('speaker')})
+    # One voice on a BCM self-audio report: that voice is the officer. On a BM
+    # or RCM call one label usually means diarisation merged both voices, so
+    # the model still sorts the lines out.
+    if len(labels) <= 1 and call_type == 'BCM_PHYSICAL_PD':
+        for _, s in lines:
+            s['role'] = f'Officer ({officer})'
+        return {'both_sides_audible': 'n/a', 'reason': 'one voice in the recording',
+                'unanswered': [], 'third_voice': [], 'officer_questions_total': None,
+                'method': 'single-speaker'}
+
+    numbered = '\n'.join(f"L{n} [{format_timestamp(s.get('start'))}] {s.get('speaker', 'spk')}: "
+                         f"{s['text'].strip()}" for n, s in lines)
+    try:
+        d = call_bedrock_json(build_speaker_roles_prompt(numbered, call_type), 'SPEAKERS')
+    except Exception as e:
+        print(f"Speaker roles failed: {e} — keeping Transcribe's labels")
+        for _, s in lines:
+            s['role'] = s.get('speaker', '')
+        return {'both_sides_audible': 'Not known', 'reason': f'speaker check failed: {e}',
+                'unanswered': [], 'third_voice': [], 'officer_questions_total': None,
+                'method': 'failed'}
+
+    def role_of(value):
+        v = str(value or '').strip().lower()
+        if v.startswith('off'):
+            return f'Officer ({officer})'
+        if v.startswith('cust'):
+            return 'Customer'
+        if v.startswith('third'):
+            return 'Third voice'
+        return ''
+
+    by_label = {k: role_of(v) for k, v in (d.get('speakers') or {}).items()}
+    overrides = {}
+    for o in d.get('line_roles') or []:
+        if isinstance(o, dict) and str(o.get('line', '')).lstrip('L').isdigit():
+            overrides[int(str(o['line']).lstrip('L'))] = role_of(o.get('role'))
+    for o in d.get('third_voice') or []:
+        if isinstance(o, dict) and str(o.get('line', '')).lstrip('L').isdigit():
+            overrides[int(str(o['line']).lstrip('L'))] = 'Third voice'
+    for n, s in lines:
+        s['role'] = overrides.get(n) or by_label.get(s.get('speaker')) or s.get('speaker', '')
+
+    def at(line):
+        try:
+            return format_timestamp(segments[int(str(line).lstrip('L'))].get('start'))
+        except (ValueError, IndexError):
+            return ''
+
+    unanswered = [{'at': at(u.get('line')), 'topic': str(u.get('topic', ''))[:80]}
+                  for u in d.get('unanswered') or [] if isinstance(u, dict)]
+    third = [{'at': at(t.get('line')), 'says': str(t.get('says', ''))[:80]}
+             for t in d.get('third_voice') or [] if isinstance(t, dict)]
+    total = d.get('officer_questions_total')
+    total = total if isinstance(total, int) and total > 0 else None
+    audible = str(d.get('both_sides_audible', 'Not known')).strip().capitalize()
+    if audible not in ('Yes', 'Partly', 'No'):
+        audible = 'Not known'
+    # The model's verdict is checked against its own count: many unanswered
+    # questions mean the customer's side is missing, whatever it concluded.
+    if total and len(unanswered) >= max(5, 0.3 * total):
+        audible = 'No'
+    elif audible == 'Yes' and len(unanswered) >= 3:
+        audible = 'Partly'
+    customer_lines = sum(1 for _, s in lines if s['role'] == 'Customer')
+    if call_type != 'BCM_PHYSICAL_PD' and customer_lines == 0:
+        audible = 'No'
+    result = {'both_sides_audible': 'n/a' if call_type == 'BCM_PHYSICAL_PD' else audible,
+              'reason': str(d.get('reason', ''))[:200], 'unanswered': unanswered,
+              'third_voice': third, 'officer_questions_total': total,
+              'customer_lines': customer_lines, 'relabelled_lines': len(overrides), 'method': 'model'}
+    print(f"Speaker roles: {by_label} | {len(overrides)} line(s) relabelled | "
+          f"third voice: {len(third)} | unanswered: {len(unanswered)}/{total} | audible: {audible}")
+    return result
+
+
+def dominant_roles(segments: list) -> dict:
+    """The role each Transcribe label mostly carries — {'spk_0': 'Officer (RCM)', ...}."""
+    counts = {}
+    for s in segments:
+        if s.get('speaker') and s.get('role'):
+            counts.setdefault(s['speaker'], {}).setdefault(s['role'], 0)
+            counts[s['speaker']][s['role']] += 1
+    return {spk: max(roles, key=roles.get) for spk, roles in counts.items()}
+
+
+def render_audibility(audibility: dict) -> str:
+    """Tell the scoring passes which of the officer's questions went unanswered."""
+    if not audibility:
+        return ''
+    out = []
+    if audibility.get('unanswered'):
+        topics = '; '.join(f"[{u['at']}] {u['topic']}" for u in audibility['unanswered'][:25])
+        out.append("CUSTOMER ANSWERS MISSING — the officer asked these, but the customer's answer is not in "
+                   f"the transcript: {topics}.\nAn item that depends on one of these answers cannot be "
+                   "credited to the customer: mark it on what IS in the transcript, and write "
+                   "\"Customer answer not audible — verify manually\" in its note.")
+    if audibility.get('third_voice'):
+        voices = '; '.join(f"[{t['at']}] {t['says']}" for t in audibility['third_voice'][:15])
+        out.append(f"THIRD VOICE on the call: {voices}. Words spoken by a third voice are not the customer's.")
+    return '\n'.join(out) + ('\n' if out else '')
+
+
+# ── The upload record: header, call date and PRAGATI data (P1, P3, P4) ───────
+def read_record(evaluation_id: str, created_at: str = None) -> dict:
+    """The evaluation's DynamoDB record — what was entered on upload."""
+    try:
+        table = dynamodb.Table(DYNAMODB_TABLE)
+        if created_at:
+            item = table.get_item(Key={'evaluation_id': evaluation_id, 'created_at': created_at}).get('Item')
+            if item:
+                return item
+        items = table.query(KeyConditionExpression='evaluation_id = :e',
+                            ExpressionAttributeValues={':e': evaluation_id},
+                            ScanIndexForward=False, Limit=1).get('Items', [])
+        return items[0] if items else {}
+    except Exception as e:
+        print(f"Could not read the upload record: {e}")
+        return {}
+
+
+def _ist_date(value):
+    """A date (YYYY-MM-DD) in India time from an ISO string, epoch ms or date."""
+    from datetime import timedelta
+    if value in (None, ''):
+        return None
+    try:
+        if isinstance(value, (int, float, Decimal)) or str(value).isdigit():
+            dt = datetime.utcfromtimestamp(float(value) / 1000)
+        else:
+            text = str(value).replace('Z', '')
+            if len(text) == 10:
+                return text                       # already a calendar date
+            dt = datetime.fromisoformat(text[:26])
+        return (dt + timedelta(hours=5, minutes=30)).date().isoformat()
+    except (ValueError, OverflowError):
+        return None
+
+
+def same_day_check(record: dict) -> dict:
+    """
+    Was the recording uploaded on the day of the call, as every template
+    requires? The call date comes from the upload form; failing that, from
+    the recording file's own date. Without either it is 'Not known'.
+    """
+    upload = _ist_date(record.get('created_at'))
+    call = _ist_date(record.get('call_date'))
+    source = 'call date entered on upload'
+    if not call:
+        call = _ist_date(record.get('file_last_modified'))
+        source = "recording file's date"
+    if not (upload and call):
+        return {'same_day': 'Not known', 'call_date': call, 'upload_date': upload,
+                'source': 'no call date on file'}
+    return {'same_day': 'Yes' if call == upload else 'No', 'call_date': call,
+            'upload_date': upload, 'source': source}
+
+
+def build_header(record: dict, model_header: dict, same_day: dict, application_id: str) -> dict:
+    """
+    Header fields come from the upload record (later: PRAGATI) and the file,
+    never from the model's reading of the audio (P4). The model's reading is
+    used only where the record has nothing, and is labelled as such.
+    """
+    model_header = model_header or {}
+    pragati = record.get('pragati') or {}
+    customer = record.get('customer_name')
+    officer = record.get('officer_name') or pragati.get('officer_name')
+    return {
+        'application_id': record.get('application_id') or application_id,
+        'customer_name': customer if customer and customer not in ('Unknown', 'N/A') else
+                         (model_header.get('customer_name') or 'Not stated'),
+        'officer_name': officer or (f"{model_header['officer_name']} (from audio)"
+                                    if model_header.get('officer_name') not in (None, '', 'Not stated')
+                                    else 'Not stated'),
+        'call_date': same_day.get('call_date') or 'Not known',
+        'same_day': same_day.get('same_day', 'Not known'),
+        'loan_amount': model_header.get('loan_amount', 'N/A'),
+        'recommendation': model_header.get('recommendation', 'Not stated'),
+        'duration_measured': model_header.get('duration_measured'),
+        'source': 'upload record' + (' + PRAGATI' if pragati else ''),
+    }
+
+
+# PRAGATI / CAM fields the evaluator can check against (P3). They are entered
+# on upload until a PRAGATI feed exists; every one is optional.
+PRAGATI_FIELDS = {
+    'cam_loan_amount':      'Application / CAM loan amount',
+    'cam_income':           'CAM assessed monthly income',
+    'cam_obligations':      'CAM obligations (lender, EMI)',
+    'cam_family':           'CAM family table (members, monthly expense)',
+    'cam_surplus':          'CAM surplus',
+    'bureau_loans':         'Bureau active loans, overdues, enquiries',
+    'existing_property_loan': 'Existing property loan / BT lender',
+    'end_use_declaration':  'End-Use Declaration',
+    'login_fee':            'Login fee amount (PRAGATI)',
+    'rm_name':              'RM name',
+}
+
+
+def render_pragati(record: dict) -> str:
+    pragati = {k: v for k, v in (record.get('pragati') or {}).items()
+               if k in PRAGATI_FIELDS and str(v).strip()}
+    if not pragati:
+        return ("FILE DATA (PRAGATI / CAM): not provided for this recording. Every check against the "
+                "CAM, bureau, AA or PRAGATI is \"cannot check — PRAGATI / CAM data missing\". Never mark an "
+                "item down for that comparison, and never write that something matches the CAM.\n")
+    rows = '\n'.join(f"  - {PRAGATI_FIELDS[k]}: {v}" for k, v in pragati.items())
+    return ("FILE DATA (from PRAGATI / CAM, entered with the upload) — compare the customer's own "
+            f"answers with it:\n{rows}\nA field not listed here is not available: checks against it are "
+            "\"cannot check\".\n")
 
 
 def build_header_prompt(transcript: str, call_type: str, dur_secs: int,
@@ -1213,11 +1640,12 @@ _ABSENCE_EXAMPLES = """  Criterion: "LAND: is there agriculture land — YES or 
 
 def build_section_prompt(transcript: str, call_type: str, section_id: str,
                          section_criteria: list, section_name: str, dur_secs: int,
-                         profile: dict = None, version: str = None) -> str:
+                         profile: dict = None, version: str = None, context: str = '') -> str:
     dur = f"{dur_secs//60}:{dur_secs%60:02d}" if dur_secs else "not measured"
     n   = len(section_criteria)
     rubric = get_rubric(call_type, version)
-    client_version = scorecards.load(version or SCORECARD_VERSION)['client_version']
+    client_version = (rubric.get('client_version')
+                      or scorecards.load(version or SCORECARD_VERSION)['client_version'])
     absence = bool(rubric.get('absence_rule'))
     na_rule = _NA_RULE_ABSENCE if absence else _NA_RULE_LEGACY
     absence_examples = _ABSENCE_EXAMPLES if absence else _ABSENCE_EXAMPLES_LEGACY
@@ -1324,13 +1752,14 @@ WORKED EXAMPLES of the distinctions that are most often got wrong:
 {absence_examples}
 
 {render_profile(profile)}
+{context}
 CRITERIA (SECTION {section_id} — {section_name}):
 {crit_list}
 
-TRANSCRIPT — one line per utterance: "[MM:SS] speaker: words". The officer is the speaker asking
-the questions (in a BCM self-audio recording he is usually the only speaker); the customer and family
-answer. Use the speaker labels to tell who said what — a question the officer never asked cannot be
-credited because the customer happened to mention the topic, and vice versa.
+TRANSCRIPT — one line per utterance: "[MM:SS] Role: words", where Role is the Officer, the Customer
+or a Third voice (in a BCM self-audio recording the officer is usually the only speaker). Use the
+roles to tell who said what — a question the officer never asked cannot be credited because the
+customer happened to mention the topic; a figure the officer gave is not the customer's figure.
 {transcript}
 
 HONESTY RULES — these are non-negotiable and are checked afterwards:
@@ -1373,8 +1802,12 @@ c) For every element that is not "missing", copy the words that prove it into "q
 d) Then give the mark: every element covered (or stated_absent where the criterion allows it) → Yes;
    at least one element covered or partial → Half; nothing → No. The system recomputes the mark
    from your elements after checking every quote.
-e) Write every "note" and "element" in ENGLISH, even though the transcript is Hindi: for Yes, what was
-   covered; for Half or No, exactly which elements were missing (max 160 chars).
+e) Write every "element" in ENGLISH. The "note" is shown to field staff: one line, at most 25 words,
+   plain simple English — for Half or No start with what is missing ("Not said: cash vs UPI %, lean
+   months."), adding "Led by officer" or "verify" where it applies; for Yes, "All covered" and at most
+   a few words more.
+f) Before you answer, check each mark against its own note and the MUST rule (every part, every
+   person): a note saying "never asked" is No; a note saying everything was covered is Yes.
 
 Return ONLY valid JSON (no markdown fences), with exactly {n} items covering every criterion above:
 {{
@@ -1430,6 +1863,16 @@ scorecard's rule — {absence_rule} — that matters for these criteria: {', '.j
 Set "stated_absence" true ONLY for such an explicit statement, never for a topic that is simply
 not discussed.
 
+The words must answer THIS criterion's own question — not a neighbouring topic (a commission
+question does not show that "applied anywhere else?" was asked; an end-use line is not the
+collateral; farm land is not the collateral house). If the only related words are about another
+subject, the answer is found: false. Set "answers_this_item" true only if the quote itself shows
+this criterion's subject.
+
+Copy the evidence WORD FOR WORD from one transcript line — it is checked automatically, and your
+own summary or paraphrase is rejected. In "missing", say in at most 15 plain words what this
+criterion asks for that the recording still does not have.
+
 CRITERIA TO RE-CHECK:
 {crit_list}
 
@@ -1440,7 +1883,9 @@ Return ONLY valid JSON (no markdown fences), one entry per criterion above:
 {{
   "findings": [
     {{"id": "{no_criteria[0]['id']}", "found": true|false, "stated_absence": true|false,
-      "evidence": "<exact words from the transcript, or \\"\\" if not found>"}}
+      "answers_this_item": true|false,
+      "evidence": "<exact words from the transcript, or \\"\\" if not found>",
+      "missing": "<what is still not said>"}}
   ]
 }}"""
 
@@ -1510,21 +1955,29 @@ def recheck_no_items(transcript: str, segments: list, items: list, criteria: lis
             item = by_id.get(f.get('id'))
             if not item or item.get('score') != 'No':
                 continue
+            # The re-check may change a mark only with words that answer THIS
+            # item, found word for word (Prodigee review P6: it had raised
+            # marks on another item's evidence and on its own paraphrase).
+            if absence_rule and f.get('answers_this_item') is False:
+                continue
             quote = clean_quote(f.get('evidence'))
-            ev = verify_evidence(quote, segments)
-            if not ev['verified']:
+            ev = verify_evidence(quote, segments, min_words=QUOTE_MIN_WORDS)
+            if not ev['verified'] or not _long_enough(ev['quote_used']):
                 continue  # no verifiable words -> the "No" stands
             absent = (absence_rule and f.get('stated_absence') is True
                       and cmap[item['id']].get('absence_counts'))
             item['score']              = 'Yes' if absent else 'Half'
-            item['evidence']           = quote
+            item['evidence']           = ev['quote_used']
             item['evidence_timestamp'] = ev['timestamp']
             item['evidence_verified']  = True
             item['evidence_match']     = ev['match']
             item['evidence_speaker']   = ev['speaker']
-            item['note'] = (f"Stated clearly that this does not exist (at {ev['timestamp']}) — "
-                            f"counts as covered" if absent else
-                            f"Partially covered (found on re-check at {ev['timestamp']})")
+            missing = re.sub(r'\s+', ' ', str(f.get('missing') or '')).strip().rstrip('.')
+            missing = re.sub(r'^(not said|missing|still missing)\s*[:\-—]\s*', '', missing, flags=re.I)
+            item['note'] = ('Clearly stated that this does not exist.' if absent else
+                            f"Not said: {missing[0].lower() + missing[1:]}." if missing else
+                            'Mentioned only briefly — details not said.')
+            add_internal_note(item, f"raised from No on re-check, evidence at {ev['timestamp']}")
             item['upgraded_on_recheck'] = True
             # The re-check's quote replaces the element breakdown that found
             # nothing; it is then audited as a whole item.
@@ -1682,9 +2135,10 @@ def audit_elements(transcript: str, segments: list, items: list, criteria: list,
                 stats['kept'] += 1
                 continue
             better = clean_quote(a.get('better_quote'))
-            ev = verify_evidence(better, segments) if better else {'verified': False}
-            if better and ev['verified'] and _long_enough(better):
-                e['quote'], e['timestamp'] = better[:300], ev['timestamp']
+            ev = verify_evidence(better, segments, min_words=QUOTE_MIN_WORDS) if better \
+                else {'verified': False}
+            if better and ev['verified'] and _long_enough(ev['quote_used']):
+                e['quote'], e['timestamp'] = ev['quote_used'][:300], ev['timestamp']
                 if item['id'] not in stats['evidence_replaced']:
                     stats['evidence_replaced'].append(item['id'])
             else:
@@ -1767,9 +2221,10 @@ def audit_evidence_relevance(transcript: str, segments: list, items: list, crite
                 item['evidence_relevant'] = True
                 continue
             better = clean_quote(a.get('better_evidence'))
-            ev = verify_evidence(better, segments) if better else {'verified': False}
+            ev = verify_evidence(better, segments, min_words=QUOTE_MIN_WORDS) if better \
+                else {'verified': False}
             if better and ev['verified']:
-                item['evidence']           = better
+                item['evidence']           = ev['quote_used']
                 item['evidence_timestamp'] = ev['timestamp']
                 item['evidence_verified']  = True
                 item['evidence_match']     = ev['match']
@@ -1796,8 +2251,8 @@ def audit_evidence_relevance(transcript: str, segments: list, items: list, crite
                 item['evidence_before_audit'] = item.get('evidence', '')
                 item['score']              = 'Half' if item['score'] == 'Yes' else 'No'
                 item['pts_scored']         = 0.0
-                item['note']               = ('Evidence does not support this criterion — mark '
-                                              'reduced on evidence audit; verify manually')
+                add_internal_note(item, 'evidence did not support the criterion — mark reduced on audit')
+                set_verify_manually(item, 'Not shown clearly in the recording — verify manually.')
                 item['evidence']           = ''
                 item['evidence_timestamp'] = ''
                 item['evidence_verified']  = False
@@ -1816,84 +2271,368 @@ def audit_evidence_relevance(transcript: str, segments: list, items: list, crite
 # them — e.g. v1 adds the BM warning signs for BT/takeover and coaching.
 
 
-def build_red_flags_prompt(transcript: str, call_type: str, version: str = None) -> str:
-    """
-    Extract the red flags the call actually exposes.
+def template_flag_codes(call_type: str, version: str = None) -> list:
+    """The red-flag codes of this template, in order (RF-1 ... / PD-RF-1 ... / FI-RF-1 ...)."""
+    text = get_rubric(call_type, version).get('red_flags', '') or ''
+    return re.findall(r'^\s*((?:PD-|FI-)?RF-\d+)', text, re.M)
 
-    The client's review called this the bigger failure: "the evaluator only
-    fills what has a cell, and right now red flags have no cell". On their RCM
-    call the customer flatly denied a bureau overdue the officer had just read
-    out, denied a guarantor entry, and a third party turned out to be arranging
-    the file - none of it surfaced. So this runs as its own pass with its own
-    output, rather than hoping a scoring criterion happens to mention it.
+
+# ── Officer leading / feeding answers (Prodigee review M3) ────────────────────
+def build_conduct_prompt(transcript: str, criteria: list, call_type: str) -> str:
+    crit = '\n'.join(f"  {c['id']}: {c['text'][:110]}" for c in criteria)
+    return f"""You are reviewing the OFFICER's conduct on a Prodigee Finance {call_type} call.
+
+The checklist says the customer must state the loan amount, income, loans, end use, who visited and
+which company FIRST, in his own words. The officer must never feed a figure or an answer and ask
+"sahi hai?".
+
+Find EVERY place where the officer:
+- "fed"      — gave the figure or the answer before the customer said it ("₹8 लाख के लिए ठीक है?",
+               "महीने का एक लाख लगभग?", "प्रॉडिजी फाइनेंस में आवेदन दिया था ना?", naming the BCM after
+               the customer could not), so the customer only agreed;
+- "overrode" — replaced the customer's answer with his own (customer says "हाँ", officer says "नहीं
+               लगाई");
+- "promised" — promised an amount, approval or terms ("₹3,00,000 दे देंगे", "लोन हो जाएगा").
+Repeating the CUSTOMER's own figure back to confirm it is NOT feeding — leave it out.
+
+For each instance give the officer's words verbatim (8-25 words from one line), the time, what the
+customer said next, and the checklist items whose answer it affects (ids from the list below).
+
+CHECKLIST ITEMS:
+{crit}
+
+TRANSCRIPT (each line: "[MM:SS] Role: words"):
+{transcript}
+
+Return ONLY valid JSON (no markdown fences):
+{{
+  "instances": [
+    {{"type": "fed|overrode|promised", "quote": "<officer's exact words>", "at": "MM:SS",
+      "customer_reply": "<what the customer said, or nothing>", "items": ["B1"],
+      "what": "<one short sentence>"}}
+  ]
+}}"""
+
+
+def check_officer_conduct(transcript: str, segments: list, items: list, criteria: list,
+                          call_type: str) -> dict:
     """
+    Find where the officer led, fed or promised, and cap the items whose
+    answer came from him at Half (the template's rule). A BCM self-audio
+    report has no customer to lead, so it is not checked.
+    """
+    out = {'instances': [], 'capped': []}
+    if call_type == 'BCM_PHYSICAL_PD':
+        return out
+    try:
+        data = call_bedrock_json(build_conduct_prompt(transcript, criteria, call_type), 'CONDUCT')
+    except Exception as e:
+        print(f"Officer conduct check failed: {e}")
+        out['error'] = str(e)[:200]
+        return out
+    ids = {c['id'] for c in criteria}
+    by_id = {i.get('id'): i for i in items}
+    for inst in data.get('instances') or []:
+        if not isinstance(inst, dict):
+            continue
+        ev = verify_evidence(clean_quote(inst.get('quote')), segments, min_words=QUOTE_MIN_WORDS)
+        if not ev['verified']:
+            print(f"Conduct instance dropped — words not found: {str(inst.get('quote'))[:60]}")
+            continue
+        kind = str(inst.get('type', 'fed')).lower()
+        kind = kind if kind in ('fed', 'overrode', 'promised') else 'fed'
+        affected = [i for i in (inst.get('items') or []) if i in ids]
+        out['instances'].append({'type': kind, 'quote': ev['quote_used'], 'timestamp': ev['timestamp'],
+                                 'customer_reply': str(inst.get('customer_reply', ''))[:120],
+                                 'items': affected, 'what': str(inst.get('what', ''))[:200]})
+        if kind == 'promised':
+            continue                      # a promise is a conduct flag, not an answer
+        for cid in affected:
+            item = by_id.get(cid)
+            if item and item.get('score') == 'Yes':
+                item['score'] = 'Half'
+                item['led_by_officer'] = True
+                note = item.get('note') or ''
+                if 'led by officer' not in note.lower():
+                    item['note'] = f"Led by officer [{ev['timestamp']}]. {note}".strip()
+                add_internal_note(item, f"capped at Half: officer {kind} the answer at {ev['timestamp']}")
+                out['capped'].append(cid)
+    if out['instances']:
+        print(f"Officer conduct: {len(out['instances'])} instance(s); capped {out['capped'] or 'none'}")
+    return out
+
+
+# ── Red flags and the template warning-sign list (R1-R3) ──────────────────────
+def build_red_flags_prompt(transcript: str, call_type: str, version: str = None,
+                           context: str = '', conduct: dict = None) -> str:
+    """
+    The red flags the call actually exposes, under the template's own codes,
+    plus the template's warning-sign list marked flag / no flag / cannot check.
+
+    The client's review: "the evaluator only fills what has a cell, and right
+    now red flags have no cell"; later, that decisive flags were missed (a
+    restricted end use, a co-borrower in default) while others were raised on
+    nothing, repeated under two codes or filed under the wrong code.
+    """
+    codes = template_flag_codes(call_type, version)
+    led = ''
+    if conduct and conduct.get('instances'):
+        led = ('\nThe officer led / fed / promised at: '
+               + '; '.join(f"[{i['timestamp']}] {i['what']}" for i in conduct['instances'][:12])
+               + '. If an income or amount figure was fed by the officer, say so in any flag built on it.\n')
     return f"""You are the risk reviewer for a Prodigee Finance {call_type} recording.
 
-List the RED FLAGS this recording actually exposes. Look especially for:
-- The customer DENYING something the officer has just read out from the file or bureau (an
-  overdue, an enquiry, a guarantor entry, another loan). A denial contradicted on the call is
-  itself a red flag.
-- Loans, charges or mortgages on the property that surface anywhere in the conversation.
-- A broker, agent, middleman or any third party arranging, funding or "doing" the file.
-- Numbers that cannot be true together (household expenses far too low for the family size,
-  EMI capacity that does not fit the stated income and existing EMIs).
-- A written/physical record (diary, register, bill book) that states a bigger figure than what
-  the officer's own on-the-ground count or observation actually supports (e.g. a milk diary
-  showing 33-35 litres/day when only enough animals are present for ~12 litres/day) — flag this
-  even when the officer already noticed and reported the mismatch themselves; do not drop it just
-  because it was self-reported rather than hidden.
-- The officer promising or implying sanction/approval while questions remain open.
-- Reluctance about mortgaging, NACH auto-debit or insurance.
-
-RED FLAG CODES:
+RED FLAG CODES (this template's warning signs — use these codes exactly):
 {get_rubric(call_type, version).get("red_flags", "")}
 
-Rules:
-- Raise a flag ONLY on what is actually said in this recording. You do NOT have the CAM, bureau
-  file or AA data, so never raise a flag that depends on comparing against a document you cannot
-  see - unless the officer reads that document out loud on the call, which you may then use.
-- Every flag needs a VERBATIM quote from the transcript (10-25 words, original script).
-- If the recording genuinely exposes no red flags, return an empty list. Do not invent flags.
+{context}{led}
+STEP 1 — DECISIVE CHECKS. Work through each one on this recording:
+  a) END USE: is it a restricted use — purchase of milch animals (गाय / भैंस), speculation, a new or
+     unrelated business, buying a plot / land, anything illegal? A restricted use is ALWAYS a red flag,
+     even if the end-use item is already marked No. Equipment or stock for the EXISTING business is a
+     valid use (e.g. centring plates for a contractor) — not a flag. Also check the amount: does what
+     he will buy add up to the loan asked?
+  b) FEMALE CO-BORROWER: who is she, and does she (or any co-borrower) have overdue, written-off,
+     settled or suit-filed loans? A co-borrower in default or settlement is a red flag.
+  c) EMIs vs INCOME: add up every EMI read out (existing + the new one) and compare with the income
+     the CUSTOMER stated. Flag if they cannot be carried — and say if the income was fed by the officer.
+  d) BT / PROPERTY LOAN: an existing loan on the property, or a BT lender, means collateral and
+     originals are with that lender — always a flag (existing mortgage / charge).
+  e) SAME FACT TWO WAYS: the same fact given two different ways in one call (new vs second-hand,
+     ₹70k vs ₹80k income, 3 sons vs 4 sons) — flag it with both versions.
+  f) Other lenders the customer is talking to; fresh borrowing; loans paid by someone else.
 
-TRANSCRIPT:
+STEP 2 — RED FLAGS. Raise a flag ONLY when the recording has a statement behind it, or numbers in it
+that contradict each other. Rules:
+  - Use the template's code exactly ({', '.join(codes)}). If no code fits, use "OTHER".
+  - Never put the same facts under two codes. One fact, one flag.
+  - Know who said it: what the officer, the customer, or a third voice said; what another lender
+    told the customer is not Prodigee's process.
+  - Do not flag a figure that is garbled or whose unit is unclear — that is "verify", not a flag.
+  - You do NOT have the CAM, bureau or AA unless the FILE DATA above gives it. A check that needs
+    them is "cannot check", never a flag.
+  - Every flag needs a VERBATIM quote (8-25 words from one line). For a numbers flag, give the
+    quotes for each figure joined with " | ".
+
+STEP 3 — WARNING-SIGN LIST. For EVERY code above, say "flag", "no flag" or "cannot check" (data
+missing), with a few words of reason.
+
+TRANSCRIPT (each line: "[MM:SS] Role: words"):
 {transcript}
 
 Return ONLY valid JSON (no markdown fences):
 {{
   "red_flags": [
-    {{"code": "RF-6", "title": "<short label>",
+    {{"code": "{codes[0] if codes else 'RF-1'}", "title": "<short label>",
       "detail": "<one sentence: what was said and why it is a risk>",
-      "evidence": "<verbatim quote from the transcript>"}}
+      "evidence": "<verbatim quote(s)>"}}
+  ],
+  "warning_signs": [
+    {{"code": "{codes[0] if codes else 'RF-1'}", "status": "flag|no flag|cannot check", "note": "<few words>"}}
   ]
 }}"""
 
 
-def extract_red_flags(transcript: str, segments: list, call_type: str, version: str = None) -> list:
-    """Red flags with verified timestamps; unverifiable quotes are dropped."""
+def extract_red_flags(transcript: str, segments: list, call_type: str, version: str = None,
+                      context: str = '', conduct: dict = None) -> dict:
+    """
+    Red flags with verified timestamps, and the template's warning-sign list.
+    Unverifiable quotes, unknown codes and repeated evidence are dropped.
+    Returns {'red_flags': [...], 'warning_signs': [...]}.
+    """
+    codes = template_flag_codes(call_type, version)
+    valid = set(codes) | {'OTHER'}
     try:
-        data = call_bedrock_json(build_red_flags_prompt(transcript, call_type, version), "RED-FLAGS")
+        data = call_bedrock_json(build_red_flags_prompt(transcript, call_type, version, context, conduct),
+                                 "RED-FLAGS")
     except Exception as e:
         print(f"Red flag extraction failed: {e}")
-        return []
-    flags = []
-    for f in data.get('red_flags', []):
+        data = {}
+    flags, seen_evidence = [], set()
+    for f in data.get('red_flags', []) or []:
         if not isinstance(f, dict):
             continue
+        code = str(f.get('code', '')).strip().upper().replace(' ', '')
+        if code not in valid:
+            print(f"Red flag dropped — {code!r} is not a code of this template")
+            continue
         quote = (f.get('evidence') or '').strip()
-        ev = verify_evidence(quote, segments) if quote else {'timestamp': '', 'verified': False}
+        ev = verify_evidence(quote, segments, min_words=QUOTE_MIN_WORDS) if quote else \
+            {'timestamp': '', 'verified': False}
         # A flag we cannot point at in the audio is an allegation, not a finding.
         if not ev['verified']:
-            print(f"Red flag {f.get('code')} dropped — evidence not found in recording")
+            print(f"Red flag {code} dropped — evidence not found in recording")
             continue
+        key = _norm_text(ev['quote_used'])
+        if key in seen_evidence:
+            print(f"Red flag {code} dropped — same evidence already flagged")
+            continue
+        seen_evidence.add(key)
         flags.append({
-            'code':      str(f.get('code', 'RF-?'))[:8],
+            'code':      code,
             'title':     str(f.get('title', ''))[:120],
             'detail':    str(f.get('detail', ''))[:400],
-            'evidence':  quote[:300],
+            'evidence':  ev['quote_used'][:300],
             'timestamp': ev['timestamp'],
         })
+    # The officer leading / promising is a conduct flag of its own (M3).
+    for inst in (conduct or {}).get('instances', []):
+        key = _norm_text(inst['quote'])
+        if key in seen_evidence:
+            continue
+        seen_evidence.add(key)
+        flags.append({'code': 'CONDUCT',
+                      'title': {'fed': 'Officer fed the answer', 'overrode': "Officer overrode the customer",
+                                'promised': 'Officer promised an amount / terms'}[inst['type']],
+                      'detail': inst['what'], 'evidence': inst['quote'], 'timestamp': inst['timestamp']})
+
+    # One line per template code, whatever the model returned.
+    flagged = {f['code'] for f in flags}
+    given = {}
+    for w in data.get('warning_signs', []) or []:
+        if isinstance(w, dict):
+            c = str(w.get('code', '')).strip().upper().replace(' ', '')
+            if c in codes:
+                given[c] = w
+    signs = []
+    for c in codes:
+        w = given.get(c, {})
+        status = str(w.get('status', '')).strip().lower()
+        status = status if status in ('flag', 'no flag', 'cannot check') else 'not checked'
+        # The list must agree with the flags actually raised.
+        if c in flagged:
+            status = 'flag'
+        elif status == 'flag':
+            status = 'no flag — not evidenced'
+        signs.append({'code': c, 'status': status, 'note': str(w.get('note', ''))[:160]})
     print(f"Red flags raised: {[f['code'] for f in flags] or 'none'}")
-    return flags
+    return {'red_flags': flags, 'warning_signs': signs}
+
+
+# ── Marks against notes, other items and red flags (Prodigee review M6) ───────
+def build_consistency_prompt(transcript: str, items: list, criteria: list, red_flags: list,
+                             call_type: str) -> str:
+    cmap = {c['id']: c for c in criteria}
+    rows = '\n'.join(
+        f"  {i['id']}{' ★MUST' if cmap.get(i['id'], {}).get('must') else ''} | {cmap.get(i['id'], {}).get('text', '')[:120]}"
+        f"\n      MARK: {i.get('score')} | NOTE: {(i.get('note') or '')[:200]}"
+        for i in items if i.get('id') in cmap)
+    flags = '\n'.join(f"  {f['code']}: {f['title']} — {f['detail'][:160]}" for f in red_flags) or '  none'
+    return f"""You are doing the final consistency check on a Prodigee Finance {call_type} scorecard.
+
+Each item below has a mark (Yes / Half / No) and a note. Find the items whose MARK is wrong because
+it contradicts:
+  - its OWN note (note says "never asked" / "not discussed" but the mark is Half or Yes → No; note says
+    every part was covered but the mark is Half → Yes; "fresh vs BT never asked" is No, not Half);
+  - the OTHER items (one item says the property loan was disclosed, another says it was never
+    mentioned; the same situation marked differently in two items);
+  - the RED FLAGS (a red flag shows an existing property loan / BT, but the property or already-
+    mortgaged item says nothing was mentioned);
+  - the evaluator rules (MUST items need every part for every person; mentioned at all = at least
+    Half; a clear "none" = Yes; farm land is not the collateral house; another lender's process is not
+    Prodigee's).
+Change ONLY marks that are clearly wrong for one of those reasons. Leave every other item alone.
+To RAISE a mark you must give the transcript words that justify it, copied verbatim (8-25 words from
+one line). To LOWER a mark, explain why in the reason.
+
+ITEMS:
+{rows}
+
+RED FLAGS RAISED:
+{flags}
+
+TRANSCRIPT (each line: "[MM:SS] Role: words"):
+{transcript}
+
+Return ONLY valid JSON (no markdown fences):
+{{
+  "changes": [
+    {{"id": "B4", "new_score": "Yes|Half|No", "reason": "<at most 20 words>",
+      "note": "<the corrected note, at most 25 words, plain English>",
+      "evidence": "<verbatim words — required when raising a mark, else \\"\\">"}}
+  ]
+}}"""
+
+
+def check_consistency(transcript: str, segments: list, items: list, criteria: list,
+                      red_flags: list, call_type: str) -> dict:
+    out = {'changes': []}
+    try:
+        data = call_bedrock_json(build_consistency_prompt(transcript, items, criteria, red_flags, call_type),
+                                 'CONSISTENCY')
+    except Exception as e:
+        print(f"Consistency check failed: {e}")
+        out['error'] = str(e)[:200]
+        return out
+    by_id = {i.get('id'): i for i in items}
+    for ch in data.get('changes') or []:
+        if not isinstance(ch, dict):
+            continue
+        item = by_id.get(ch.get('id'))
+        new = normalise_score(ch.get('new_score'))
+        if not item or new not in ('Yes', 'Half', 'No') or new == item.get('score'):
+            continue
+        old = item.get('score')
+        raising = _RANK.get(new, 0) > _RANK.get(old, 0)
+        if raising:
+            # A higher mark needs words that are really in the recording, and
+            # a mark capped for the officer leading stays capped.
+            if item.get('led_by_officer') and new == 'Yes':
+                continue
+            ev = verify_evidence(clean_quote(ch.get('evidence')), segments, min_words=QUOTE_MIN_WORDS)
+            if not ev['verified']:
+                print(f"Consistency: {item['id']} {old}->{new} refused — evidence not found")
+                continue
+            item.update(evidence=ev['quote_used'], evidence_timestamp=ev['timestamp'],
+                        evidence_verified=True, evidence_match=ev['match'],
+                        evidence_speaker=ev['speaker'])
+            item.pop('verify_manually', None)
+        item['score'] = new
+        if ch.get('note'):
+            item['note'] = str(ch['note'])
+        reason = str(ch.get('reason', ''))[:160]
+        add_internal_note(item, f"consistency check: {old} -> {new} ({reason})")
+        out['changes'].append({'id': item['id'], 'from': old, 'to': new, 'reason': reason})
+    if out['changes']:
+        print("Consistency: " + ', '.join(f"{c['id']} {c['from']}->{c['to']}" for c in out['changes']))
+    return out
+
+
+def publish_call_again(evaluation_id, application_id, created_at, call_type, version, version_label,
+                       dur_secs, validity, same_day, audibility, record) -> dict:
+    """
+    Live mode: a recording that fails the template's gate is not scored. The
+    officer is told to record / call again, with the reason (P1).
+    """
+    verdict = 'RECORD / CALL AGAIN — ' + '; '.join(validity['reasons'])
+    print(f"LIVE MODE — not scored: {verdict}")
+    result_key = f"evaluations/{evaluation_id}/evaluation-result.json"
+    s3_client.put_object(
+        Bucket=REPORTS_BUCKET, Key=result_key,
+        Body=json.dumps({
+            'evaluation_id': evaluation_id, 'application_id': application_id, 'call_type': call_type,
+            'evaluated_at': datetime.utcnow().isoformat(), 'scorecard_version': version,
+            'scorecard_label': version_label, 'duration_seconds': dur_secs, 'not_evaluable': True,
+            'not_scored_reason': 'recording_invalid', 'verdict': verdict, 'validity': validity,
+            'same_day': same_day, 'audibility': audibility, 'evaluator_model': BEDROCK_MODEL_ID,
+            'prompt_version': PROMPT_VERSION, 'evaluation_mode': EVALUATION_MODE,
+            'header': build_header(record, {}, same_day, application_id),
+            'items': [], 'scoring': {},
+        }, indent=2, cls=DecimalEncoder, ensure_ascii=False),
+        ContentType='application/json')
+    dynamodb.Table(DYNAMODB_TABLE).update_item(
+        Key={'evaluation_id': evaluation_id, 'created_at': created_at},
+        UpdateExpression='SET #s=:s, grade_band=:g, verdict=:v, evaluated_at=:t, result_s3_key=:k, '
+                         'call_type=:ct, needs_review=:nr, review_reasons=:rr, not_evaluable=:ne, '
+                         'total_score=:sc, scorecard_version=:sv REMOVE excel_s3_key',
+        ExpressionAttributeNames={'#s': 'status'},
+        ExpressionAttributeValues={
+            ':s': 'COMPLETED', ':g': 'RECORD AGAIN', ':v': verdict,
+            ':t': datetime.utcnow().isoformat(), ':k': result_key, ':ct': call_type,
+            ':nr': True, ':ne': True, ':rr': validity['reasons'], ':sc': Decimal('0'), ':sv': version,
+        })
+    return {'statusCode': 200, 'body': json.dumps({'evaluation_id': evaluation_id, 'not_scored': True,
+                                                   'verdict': verdict})}
 
 
 # Criteria that hinge on the officer actually SAYING a specific thing. The
@@ -2012,7 +2751,8 @@ def enforce_required_utterances(transcript: str, items: list, call_type: str,
         # The existing note is the fabrication we are correcting ("committed to
         # NACH auto-debit" on a call with no NACH), so it is replaced outright
         # rather than kept alongside a contradicting mark.
-        item['note'] = f"{rule['missing'][0].upper()}{rule['missing'][1:]} — marks capped."[:250]
+        item['note'] = f"Not said: {rule['missing']}."
+        add_internal_note(item, f"mark capped at {rule['cap']}: required phrase never spoken")
         item['capped_on_required_phrase'] = True
         capped.append(cid)
     if capped:
@@ -2021,7 +2761,8 @@ def enforce_required_utterances(transcript: str, items: list, call_type: str,
 
 
 def score_all_sections(scoring_transcript: str, segments: list, call_type: str, dur_secs,
-                       profile: dict, version: str = None, raw_outputs: dict = None) -> tuple:
+                       profile: dict, version: str = None, raw_outputs: dict = None,
+                       context: str = '') -> tuple:
     """
     Score every criterion. Returns (items, failed_sections, defaulted_ids).
 
@@ -2041,7 +2782,8 @@ def score_all_sections(scoring_transcript: str, segments: list, call_type: str, 
                 for p_no in range(1, max(1, SCORING_PASSES) + 1):
                     order = batch if p_no == 1 else list(reversed(batch))
                     sp = build_section_prompt(scoring_transcript, call_type, sec_id, order,
-                                              section_names[sec_id], dur_secs, profile, version)
+                                              section_names[sec_id], dur_secs, profile, version,
+                                              context=context)
                     try:
                         sdata = call_bedrock_json(
                             sp, label if p_no == 1 else f"{label}-P{p_no}",
@@ -2104,7 +2846,8 @@ def build_timestamped_transcript(segments: list, fallback: str = '') -> str:
         text = (s.get('text') or '').strip()
         if not text:
             continue
-        lines.append(f"[{format_timestamp(s.get('start'))}] {s.get('speaker', 'spk')}: {text}")
+        who = s.get('role') or s.get('speaker', 'spk')
+        lines.append(f"[{format_timestamp(s.get('start'))}] {who}: {text}")
     return '\n'.join(lines) if lines else fallback
 
 
@@ -2164,6 +2907,64 @@ Return ONLY valid JSON:
 #
 # Note there is no per-item N/A in the sheet: an "N/A" mark simply scores zero
 # while still counting in the denominator, so we never emit N/A as a mark.
+# Tolerance around the template's length limits, in seconds. Prodigee's
+# review asked for the limits to be applied as written (a 4.0-minute BM call
+# and a 21.4-minute RCM call had passed under a 3-minute grace), so it is 0.
+DURATION_GRACE_SECS = int(os.environ.get('DURATION_GRACE_SECS', '0'))
+
+
+def check_validity(call_type: str, version: str = None, dur_secs=None,
+                   same_day: str = None, audibility: dict = None) -> dict:
+    """
+    The template's recording gate: BCM PD 15-25 min, same day; BM FI 5-15
+    min, same day, audible; RCM PD 10-20 min, same day, audible.
+
+    Each check is 'Yes', 'No' or 'Not known'. Only a 'No' makes the recording
+    invalid — a check that could not be made (no call date on file, no
+    duration measured) is reported as such rather than guessed either way.
+    """
+    rubric = get_rubric(call_type, version)
+    lo, hi = rubric['duration_minutes']
+    checks, reasons = {}, []
+
+    if dur_secs is None:
+        checks['length'] = 'Not known'
+    else:
+        # Minutes to one decimal — the value written to the sheet's E4, whose
+        # own formula applies the same limits, so the two always agree.
+        mins = excel_round(dur_secs / 60, 1)
+        grace = DURATION_GRACE_SECS / 60
+        ok = lo - grace <= mins <= hi + grace
+        checks['length'] = 'Yes' if ok else 'No'
+        if not ok:
+            reasons.append(f"length {mins:.1f} min — template requires {lo}-{hi} min")
+
+    checks['same_day'] = same_day or 'Not known'
+    if checks['same_day'] == 'No':
+        reasons.append('not recorded / uploaded on the day of the call')
+
+    needs_audible = call_type in ('BM_AUDIO_FI', 'RCM_AUDIO_PD')
+    if needs_audible:
+        aud = (audibility or {}).get('both_sides_audible') or 'Not known'
+        checks['audible'] = aud
+        if aud == 'No':
+            reasons.append('customer side not audible — ' +
+                           ((audibility or {}).get('reason') or 'answers missing from the recording'))
+    else:
+        checks['audible'] = 'n/a'
+
+    return {'valid': not reasons, 'checks': checks, 'reasons': reasons,
+            'limits_minutes': [lo, hi], 'mode': EVALUATION_MODE}
+
+
+def excel_round(x: float, digits: int = 0) -> float:
+    """Excel's ROUND: halves go away from zero (34.5 -> 35). Python's round()
+    rounds halves to even (34.5 -> 34), which made the UI disagree with the
+    sheet by a point (Prodigee review, P8)."""
+    q = Decimal(1).scaleb(-digits)
+    return float(Decimal(str(x)).quantize(q, rounding=ROUND_HALF_UP))
+
+
 def calculate_scores(eval_result: dict, call_type: str, other_income: bool = True,
                      version: str = None) -> dict:
     rubric = get_rubric(call_type, version)
@@ -2198,7 +2999,7 @@ def calculate_scores(eval_result: dict, call_type: str, other_income: bool = Tru
 
     total_applicable = sum(s['applicable'] for s in sections.values())
     total_scored     = sum(s['scored']     for s in sections.values())
-    total_score      = float(round(total_scored / total_applicable * 100)) if total_applicable > 0 else 0.0
+    total_score      = excel_round(total_scored / total_applicable * 100) if total_applicable > 0 else 0.0
 
     # MUST items check — template counts anything that is not exactly "Yes".
     must_failures = []
@@ -2209,26 +3010,16 @@ def calculate_scores(eval_result: dict, call_type: str, other_income: bool = Tru
             if s != 'Yes':
                 must_failures.append({'id': c['id'], 'score': s, 'note': item.get('note', '')})
 
-    # Duration validity check
-    # A fixed grace window is applied around the nominal ranges below — real
-    # calls routinely run a couple of minutes short/long of the target band
-    # (e.g. a BM call at 15:36 is still a valid genuineness check, not an
-    # invalid recording) and a hard cutoff was rejecting otherwise-good calls
-    # over trivial overruns.
-    dur_secs = eval_result.get('_duration_secs', None)
-    duration_item = items_by_id.get('A3', items_by_id.get('A1', {}))
-
-    GRACE_SECS = 3 * 60
-    min_dur, max_dur = (m * 60 for m in rubric['duration_minutes'])
-
-    recording_invalid = False
-    if dur_secs is not None:
-        if dur_secs < max(0, min_dur - GRACE_SECS) or dur_secs > max_dur + GRACE_SECS:
-            recording_invalid = True
+    # Recording validity — the template's own gate (length, same day,
+    # audible). Computed before scoring by check_validity(); a result built
+    # without it (tests, older callers) is gated on length alone.
+    validity = eval_result.get('_validity') or check_validity(
+        call_type, version, eval_result.get('_duration_secs', None))
+    recording_invalid = not validity['valid']
 
     # Verdict
     if recording_invalid:
-        verdict = 'NOT ACCEPTED — Recording duration invalid'
+        verdict = 'NOT ACCEPTED — Recording invalid: ' + '; '.join(validity['reasons'])
         grade   = 'NOT ACCEPTED'
     elif must_failures:
         missed = ', '.join(f['id'] for f in must_failures)
@@ -2257,7 +3048,7 @@ def calculate_scores(eval_result: dict, call_type: str, other_income: bool = Tru
 
     # Section comments
     for sid, s in sections.items():
-        pct = round(s['scored'] / s['applicable'] * 100) if s['applicable'] > 0 else 0
+        pct = int(excel_round(s['scored'] / s['applicable'] * 100)) if s['applicable'] > 0 else 0
         s['pct'] = pct
         if pct == 100:   s['comment'] = 'Fully covered'
         elif pct >= 80:  s['comment'] = 'Good — small gaps'
@@ -2273,6 +3064,7 @@ def calculate_scores(eval_result: dict, call_type: str, other_income: bool = Tru
         'sections':          sections,
         'must_failures':     must_failures,
         'recording_invalid': recording_invalid,
+        'validity':          validity,
         'top3_gaps':         top3_gaps,
         'all_gaps':          gaps,
         'call_type':         call_type,
@@ -2403,19 +3195,45 @@ def lambda_handler(event, context):
         rubric = get_rubric(call_type, version)
         criteria, section_pts, section_names = get_config(call_type, version)
         absence_rule = rubric.get('absence_rule')
-        # The scoring passes read "[MM:SS] speaker: words" lines, so the model
-        # can tell who said what and quote the right moment of a long call.
+
+        # What was entered on upload (officer, call date, PRAGATI / CAM data).
+        record = read_record(evaluation_id, created_at)
+        same_day = same_day_check({**record, 'created_at': record.get('created_at') or created_at})
+
+        # Who is speaking on each line, and is the customer's side audible.
+        # The scoring passes then read "[MM:SS] Officer / Customer / Third
+        # voice: words", so they can tell who said what (P2, M2).
+        audibility = assign_speaker_roles(segments, call_type)
+        raw_outputs['speaker_roles'] = audibility
         scoring_transcript = build_timestamped_transcript(segments, transcript)
 
-        # Header extraction — one small dedicated call
+        # The template's own recording gate (P1).
+        validity = check_validity(call_type, version, dur_secs, same_day['same_day'], audibility)
+        print(f"Validity: {validity['checks']} -> {'valid' if validity['valid'] else 'INVALID'} "
+              f"{validity['reasons']}")
+        if not validity['valid']:
+            if EVALUATION_MODE == 'live':
+                return publish_call_again(evaluation_id, application_id, created_at, call_type,
+                                          version, version_label, dur_secs, validity, same_day,
+                                          audibility, record)
+            review_reasons.append('Recording invalid (test mode, scored anyway): '
+                                  + '; '.join(validity['reasons']))
+        if audibility.get('both_sides_audible') == 'Partly':
+            review_reasons.append(f"{len(audibility.get('unanswered', []))} of the officer's questions have "
+                                  f"no audible answer — affected items marked 'verify manually'")
+        if audibility.get('third_voice'):
+            review_reasons.append(f"A third voice speaks on {len(audibility['third_voice'])} line(s)")
+        context = render_audibility(audibility) + render_pragati(record)
+
+        # Header — from the upload record; the model's reading only fills gaps.
         try:
-            hp = build_header_prompt(transcript, call_type, dur_secs, version)
-            header = call_bedrock_json(hp, "HEADER")
-            raw_outputs['header'] = header
+            hp = build_header_prompt(scoring_transcript, call_type, dur_secs, version)
+            model_header = call_bedrock_json(hp, "HEADER")
+            raw_outputs['header'] = model_header
         except Exception as e:
-            print(f"Header extraction failed: {e} — using empty header")
-            header = {}
-            review_reasons.append("Header details could not be extracted")
+            print(f"Header extraction failed: {e} — using the upload record only")
+            model_header = {}
+        header = build_header(record, model_header, same_day, application_id)
 
         # Borrower profile — decides which criteria are applicable at all, so
         # that e.g. a salaried borrower with no shop is not marked down on the
@@ -2432,7 +3250,8 @@ def lambda_handler(event, context):
         # (see build_section_prompt), each criterion worked element by element
         # against a timestamped, speaker-labelled transcript.
         all_items, failed_sections, defaulted_ids = score_all_sections(
-            scoring_transcript, segments, call_type, dur_secs, profile, version, raw_outputs)
+            scoring_transcript, segments, call_type, dur_secs, profile, version, raw_outputs,
+            context=context)
 
         # Post-passes: find coverage the section pass missed, then withdraw any
         # marks whose evidence does not actually support the criterion.
@@ -2441,11 +3260,31 @@ def lambda_handler(event, context):
         audit_stats      = audit_evidence_relevance(scoring_transcript, segments, all_items, criteria,
                                                     absence_rule=absence_rule)
         capped_items     = enforce_required_utterances(transcript, all_items, call_type, version)
-        red_flags        = extract_red_flags(transcript, segments, call_type, version)
-        raw_outputs['red_flags'] = red_flags
+
+        # The officer leading or feeding answers caps the items concerned (M3).
+        conduct = check_officer_conduct(scoring_transcript, segments, all_items, criteria, call_type)
+        raw_outputs['officer_conduct'] = conduct
+
+        # Red flags, the template's warning-sign list, and the decisive checks
+        # (restricted end use, co-borrower in default, EMIs vs income) (R1-R3).
+        flag_data = extract_red_flags(scoring_transcript, segments, call_type, version,
+                                      context=context, conduct=conduct)
+        red_flags, warning_signs = flag_data['red_flags'], flag_data['warning_signs']
+        raw_outputs['red_flags'] = flag_data
+
+        # Marks against their own notes, each other and the red flags (M6).
+        consistency = check_consistency(scoring_transcript, segments, all_items, criteria,
+                                        red_flags, call_type)
+        raw_outputs['consistency'] = consistency
+
+        # Notes as field staff see them: short, plain, no audit text (P7).
+        for i in all_items:
+            if 'verify manually' in (i.get('note') or '').lower():
+                i['verify_manually'] = True
+            i['note'] = clean_note(i.get('note'), i.get('score'))
 
         r1 = {'call_type_detected': call_type, 'header': header, 'items': all_items,
-              '_duration_secs': dur_secs}
+              '_duration_secs': dur_secs, '_validity': validity}
         print(f"Items scored: {len(all_items)} | defaulted: {len(defaulted_ids)} | "
               f"failed sections: {failed_sections or 'none'}")
 
@@ -2478,8 +3317,7 @@ def lambda_handler(event, context):
         # Call 2: Summary — fed the timestamped transcript so the [MM:SS]
         # stamps it attaches to figures are real rather than invented.
         try:
-            p2 = build_summary_prompt(
-                build_timestamped_transcript(segments, transcript), r1, call_type)
+            p2 = build_summary_prompt(scoring_transcript, r1, call_type)
             r2 = call_bedrock_json(p2, "SUMMARY")
             raw_outputs['summary'] = r2
         except Exception as e:
@@ -2555,14 +3393,26 @@ def lambda_handler(event, context):
             'scorecard_version': version,
             'scorecard_label': version_label,
             'evaluator_model': BEDROCK_MODEL_ID,
+            'prompt_version': PROMPT_VERSION,
+            'evaluation_mode': EVALUATION_MODE,
             'duration_seconds': dur_secs,
             'speaker_count': speaker_count,
             'transcript_chars': len(transcript),
+            'validity': validity,
+            'same_day': same_day,
+            'audibility': audibility,
             'needs_review': needs_review,
             'review_reasons': review_reasons,
             'evidence_stats': evidence_stats,
             'evidence_audit': audit_stats,
             'red_flags': red_flags,
+            'warning_signs': warning_signs,
+            'officer_conduct': conduct,
+            # Who spoke each transcript line, for the transcript view (P2).
+            'segment_roles': [s.get('role', '') for s in segments],
+            'speaker_roles': dominant_roles(segments),
+            'consistency_changes': consistency.get('changes', []),
+            'verify_manually': [i['id'] for i in all_items if i.get('verify_manually')],
             'other_income': other_income,
             'recording_kind': (self_audio or {}).get('kind', 'n/a'),
             'header': r1.get('header', {}),

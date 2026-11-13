@@ -3,6 +3,7 @@ import {
   Alert,
   Box,
   Button,
+  Collapse,
   IconButton,
   LinearProgress,
   Paper,
@@ -26,6 +27,26 @@ import { CALL_TYPES, formatFileSize, getCallType } from '../lib/format'
 
 const ACCEPTED = /\.(mp3|wav|m4a|ogg|flac|mp4|aac|opus)$/i
 const MAX_BYTES = 500 * 1024 * 1024
+
+// PRAGATI / CAM figures the evaluator checks the customer's answers against.
+// Entered by hand until a PRAGATI feed exists; every field is optional.
+const PRAGATI_FIELDS: { key: string; label: string; multiline?: boolean }[] = [
+  { key: 'cam_loan_amount', label: 'Application / CAM loan amount' },
+  { key: 'cam_income', label: 'CAM assessed monthly income' },
+  { key: 'login_fee', label: 'Login fee (PRAGATI)' },
+  { key: 'rm_name', label: 'RM name' },
+  { key: 'cam_obligations', label: 'CAM obligations (lender, EMI)', multiline: true },
+  { key: 'bureau_loans', label: 'Bureau: active loans, overdues, enquiries', multiline: true },
+  { key: 'existing_property_loan', label: 'Existing property loan / BT lender' },
+  { key: 'end_use_declaration', label: 'End-Use Declaration' },
+  { key: 'cam_family', label: 'CAM family table (members, expense)' },
+  { key: 'cam_surplus', label: 'CAM surplus' },
+]
+
+function todayLocal() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 function StepCard({
   n,
@@ -83,6 +104,10 @@ export default function UploadPage({ onViewAll }: { onViewAll?: () => void }) {
   const [file, setFile] = useState<File | null>(null)
   const [applicationId, setApplicationId] = useState('')
   const [customerName, setCustomerName] = useState('')
+  const [officerName, setOfficerName] = useState('')
+  const [callDate, setCallDate] = useState(todayLocal())
+  const [showPragati, setShowPragati] = useState(false)
+  const [pragati, setPragati] = useState<Record<string, string>>({})
   const [uploading, setUploading] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState('')
@@ -136,7 +161,15 @@ export default function UploadPage({ onViewAll }: { onViewAll?: () => void }) {
     try {
       const result = await uploadRecording(
         file,
-        { applicationId: applicationId.trim(), customerName: customerName.trim() || 'Unknown', callType },
+        {
+          applicationId: applicationId.trim(),
+          customerName: customerName.trim() || 'Unknown',
+          callType,
+          officerName: officerName.trim(),
+          callDate,
+          fileLastModified: file.lastModified,
+          pragati,
+        },
         (p) => setProgress(p)
       )
       setSubmitted({ id: result.evaluation_id, cached: Boolean(result.cached) })
@@ -154,6 +187,10 @@ export default function UploadPage({ onViewAll }: { onViewAll?: () => void }) {
     setProgress(0)
     setApplicationId('')
     setCustomerName('')
+    setOfficerName('')
+    setCallDate(todayLocal())
+    setPragati({})
+    setShowPragati(false)
     setCallType('')
     setTouched(false)
   }
@@ -365,6 +402,47 @@ export default function UploadPage({ onViewAll }: { onViewAll?: () => void }) {
               helperText=" "
             />
           </Stack>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <TextField
+              label={`${selectedType ? selectedType.label.split(' ')[0] : 'Officer'} name (optional)`}
+              value={officerName}
+              onChange={(e) => setOfficerName(e.target.value)}
+              placeholder="e.g. Sharad Verma"
+              fullWidth
+              helperText=" "
+            />
+            <TextField
+              label="Date of the call / PD"
+              type="date"
+              value={callDate}
+              onChange={(e) => setCallDate(e.target.value)}
+              fullWidth
+              InputLabelProps={{ shrink: true }}
+              helperText="The checklist requires upload on the same day"
+            />
+          </Stack>
+          <Button size="small" onClick={() => setShowPragati((v) => !v)} sx={{ mt: 1 }}>
+            {showPragati ? 'Hide PRAGATI / CAM data' : 'Add PRAGATI / CAM data (optional)'}
+          </Button>
+          <Collapse in={showPragati}>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1, mb: 2 }}>
+              The evaluator compares the customer's answers with these figures. Leave blank what you don't have —
+              those checks are reported as "cannot check".
+            </Typography>
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+              {PRAGATI_FIELDS.map((f) => (
+                <TextField
+                  key={f.key}
+                  label={f.label}
+                  value={pragati[f.key] || ''}
+                  onChange={(e) => setPragati((p) => ({ ...p, [f.key]: e.target.value }))}
+                  multiline={f.multiline}
+                  minRows={f.multiline ? 2 : undefined}
+                  fullWidth
+                />
+              ))}
+            </Box>
+          </Collapse>
         </StepCard>
       </Stack>
 

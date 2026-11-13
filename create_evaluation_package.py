@@ -11,5 +11,6 @@ os.chdir(os.path.join(REPO, 'lambda', 'evaluation'))
 with zipfile.ZipFile('deployment-package.zip', 'w', zipfile.ZIP_DEFLATED) as z:
     add_scorecards(z)
     z.write('handler.py', 'handler.py')
+    z.write('evaluator_rules.md', 'evaluator_rules.md')
     names = z.namelist()
 print(f'✓ lambda/evaluation/deployment-package.zip created ({len(names)} files)')

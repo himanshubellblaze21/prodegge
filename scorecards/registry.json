@@ -1,5 +1,5 @@
 {
-  "current": "1",
+  "current": "2",
   "versions": {
     "0": {
       "label": "Legacy",
@@ -22,6 +22,26 @@
       },
       "rulebooks": {
         "BCM_PHYSICAL_PD": "templates_version_1.0/BCM_PD_Audio_Checklist_and_Scoring_V2.1_Simple.docx",
+        "BM_AUDIO_FI":     "templates_version_1.0/BM_FI_Audio_Checklist_and_Scoring_V2.1_Simple.docx",
+        "RCM_AUDIO_PD":    "templates_version_1.0/RCM_Audio_PD_Checklist_and_Scoring_V2.1_Simple.docx"
+      }
+    },
+    "2": {
+      "label": "v2",
+      "client_version": "V2.2 Simple (BCM) / V2.1 Simple (BM, RCM)",
+      "client_versions": {
+        "BCM_PHYSICAL_PD": "V2.2 Simple",
+        "BM_AUDIO_FI":     "V2.1 Simple",
+        "RCM_AUDIO_PD":    "V2.1 Simple"
+      },
+      "description": "BCM PD V2.2 Simple (received 10 Nov 2026): new MUST item D5 Comfortable EMI (4 pts), points taken from A1, A4, B9, F1. BM and RCM unchanged from v1.",
+      "templates": {
+        "BCM_PHYSICAL_PD": {"source": "templates_version_2.0/BCM_PD_Audio_Scorecard_V2.2_Simple.xlsx", "s3_key": "scorecards/v2/bcm_pd_scorecard.xlsx"},
+        "BM_AUDIO_FI":     {"source": "templates_version_1.0/BM_FI_Audio_Scorecard_V2.1_Simple.xlsx",  "s3_key": "scorecards/v1/bm_fi_scorecard.xlsx"},
+        "RCM_AUDIO_PD":    {"source": "templates_version_1.0/RCM_Audio_PD_Scorecard_V2.1_Simple.xlsx", "s3_key": "scorecards/v1/rcm_audio_pd_scorecard.xlsx"}
+      },
+      "rulebooks": {
+        "BCM_PHYSICAL_PD": "templates_version_2.0/BCM_PD_Audio_Checklist_and_Scoring_V2.2_Simple.docx",
         "BM_AUDIO_FI":     "templates_version_1.0/BM_FI_Audio_Checklist_and_Scoring_V2.1_Simple.docx",
         "RCM_AUDIO_PD":    "templates_version_1.0/RCM_Audio_PD_Checklist_and_Scoring_V2.1_Simple.docx"
       }

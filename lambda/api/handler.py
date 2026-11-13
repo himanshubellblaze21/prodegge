@@ -49,6 +49,34 @@ def response(status_code, body):
         'body': json.dumps(body, cls=DecimalEncoder)
     }
 
+PRAGATI_KEYS = ('cam_loan_amount', 'cam_income', 'cam_obligations', 'cam_family', 'cam_surplus',
+                'bureau_loans', 'existing_property_loan', 'end_use_declaration', 'login_fee', 'rm_name')
+
+
+def upload_details(body: dict) -> dict:
+    """
+    Optional details entered with the upload, stored on the evaluation
+    record: the officer, the date of the call (for the template's same-day
+    rule), the recording file's own date, and PRAGATI / CAM figures the
+    evaluator checks the customer's answers against (until a PRAGATI feed
+    exists). Empty values are left out — DynamoDB rejects empty strings in
+    some positions, and "not given" is what an absent field means.
+    """
+    out = {}
+    for key in ('officer_name', 'call_date'):
+        val = str(body.get(key) or '').strip()
+        if val:
+            out[key] = val[:120]
+    flm = body.get('file_last_modified')
+    if isinstance(flm, (int, float)) and flm > 0:
+        out['file_last_modified'] = Decimal(str(int(flm)))
+    pragati = {k: str(v).strip()[:1000] for k, v in (body.get('pragati') or {}).items()
+               if k in PRAGATI_KEYS and str(v or '').strip()}
+    if pragati:
+        out['pragati'] = pragati
+    return out
+
+
 def generate_presigned_upload(event, context):
     """
     POST /upload/presigned
@@ -132,7 +160,8 @@ def generate_presigned_upload(event, context):
                 'language_code': language_code,
                 'status': 'PENDING_UPLOAD',
                 'recording_s3_key': recording_s3_key,
-                'filename': filename
+                'filename': filename,
+                **upload_details(body),
             }
         )
         
@@ -181,7 +210,8 @@ def generate_presigned_upload(event, context):
                     'language_code': body.get('language_code', 'hi-IN'),
                     'status': 'PENDING_UPLOAD',
                     'recording_s3_key': recording_s3_key,
-                    'filename': filename
+                    'filename': filename,
+                    **upload_details(body),
                 }
             )
             
@@ -364,6 +394,24 @@ def get_evaluation_status(event, context):
         print(f"Error getting status: {str(e)}")
         return response(500, {'error': str(e)})
 
+def apply_speaker_roles(transcript_data: dict, result: dict) -> dict:
+    """
+    Put the evaluation's Officer / Customer / Third voice role on each
+    transcript segment, and on the speaker map. Transcribe's own labels are
+    only voice numbers (Prodigee review P2: they had shown "RCM" on BM calls).
+    """
+    roles = result.get('segment_roles') or []
+    segments = transcript_data.get('segments') or []
+    if roles and len(roles) == len(segments):
+        for seg, role in zip(segments, roles):
+            if role:
+                seg['role'] = role
+    if result.get('speaker_roles'):
+        transcript_data['speakers'] = {**(transcript_data.get('speakers') or {}),
+                                       **result['speaker_roles']}
+    return transcript_data
+
+
 def get_transcript(event, context):
     """
     GET /evaluations/{evaluation_id}/transcript
@@ -397,7 +445,16 @@ def get_transcript(event, context):
                 Key=transcript_key
             )
             transcript_data = json.loads(transcript_response['Body'].read())
-            
+
+            # Show who spoke each line, as the evaluation worked it out.
+            if item.get('result_s3_key'):
+                try:
+                    result = json.loads(s3_client.get_object(
+                        Bucket=REPORTS_BUCKET, Key=item['result_s3_key'])['Body'].read())
+                    apply_speaker_roles(transcript_data, result)
+                except Exception as ex:
+                    print(f"Speaker roles not applied: {ex}")
+
             return response(200, transcript_data)
             
         except s3_client.exceptions.NoSuchKey:
