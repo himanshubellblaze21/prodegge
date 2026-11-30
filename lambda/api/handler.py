@@ -31,6 +31,12 @@ RECORDINGS_BUCKET = os.environ.get('RECORDINGS_BUCKET', 'audio-pd-recordings-dev
 DYNAMODB_TABLE = os.environ['DYNAMODB_TABLE']
 TRANSCRIPTION_LAMBDA_ARN = os.environ.get('TRANSCRIPTION_LAMBDA_ARN', '')
 EVALUATION_LAMBDA_NAME = os.environ.get('EVALUATION_LAMBDA_NAME', '')
+PREPROCESSING_LAMBDA_NAME = os.environ.get('PREPROCESSING_LAMBDA_NAME', 'audio-pd-preprocessing-dev')
+# Formats Transcribe rejects (bare .aac — e.g. WhatsApp voice notes — opus,
+# wma, 3gp, caf). These go to the preprocessing Lambda, which converts them to
+# MP3 with ffmpeg and then starts transcription. Keep in step with
+# NEEDS_CONVERSION in lambda/preprocessing/handler.py.
+NEEDS_CONVERSION = {'aac', 'opus', 'wma', '3gp', 'caf'}
 
 
 def cors_headers():
@@ -305,6 +311,35 @@ def trigger_transcription(event, context):
                 'status': 'EVALUATING',
                 'message': 'Using cached transcript, started evaluation',
                 'transcript_cached': True
+            })
+        elif item['recording_s3_key'].rsplit('.', 1)[-1].lower() in NEEDS_CONVERSION:
+            # Transcribe cannot read this format: convert first. Starting
+            # transcription on the raw file is what failed every .aac upload.
+            payload = {
+                'evaluation_id': evaluation_id,
+                'recording_s3_key': item['recording_s3_key'],
+                'created_at': item['created_at'],
+                'application_id': item.get('application_id'),
+                'call_type': item.get('call_type', 'AUTO_DETECT'),
+                'language_code': item.get('language_code', 'hi-IN')
+            }
+            print(f"Invoking preprocessing Lambda (conversion needed): {json.dumps(payload)}")
+            lambda_client.invoke(
+                FunctionName=PREPROCESSING_LAMBDA_NAME,
+                InvocationType='Event',
+                Payload=json.dumps(payload)
+            )
+            table.update_item(
+                Key={'evaluation_id': evaluation_id, 'created_at': item['created_at']},
+                UpdateExpression='SET #status = :status',
+                ExpressionAttributeNames={'#status': 'status'},
+                ExpressionAttributeValues={':status': 'PREPROCESSING'}
+            )
+            return response(200, {
+                'evaluation_id': evaluation_id,
+                'status': 'PREPROCESSING',
+                'message': 'Converting audio, then transcription starts',
+                'transcript_cached': False
             })
         else:
             # Invoke transcription Lambda

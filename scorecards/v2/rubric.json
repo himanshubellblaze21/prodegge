@@ -54,21 +54,24 @@
           "sec": "A",
           "pts": 1,
           "must": false,
-          "text": "Start with: Application ID, customer name, village/town, loan amount asked. Say that you checked the CRIF report and BPS score before going."
+          "text": "Start with: Application ID, customer name, village/town, loan amount asked. Say that you checked the CRIF report and BPS score before going.",
+          "guidance": "Yes needs all of: Application ID, customer name, village/town, loan amount asked, AND that the CRIF report and BPS score were checked before going. Some of these = Half."
         },
         {
           "id": "A2",
           "sec": "A",
           "pts": 2,
           "must": true,
-          "text": "Say that you met the BORROWER HIMSELF at his business — not on phone, not through a relative. Date, time, and who came with you."
+          "text": "Say that you met the BORROWER HIMSELF at his business — not on phone, not through a relative. Date, time, and who came with you.",
+          "guidance": "Yes needs: the BCM met the BORROWER HIMSELF at his business (not on phone, not through a relative) AND the date, time and who came along. Met in person but date / time / companion not said = Half."
         },
         {
           "id": "A3",
           "sec": "A",
           "pts": 2,
           "must": false,
-          "text": "Time spent: business (start–end) and home (start–end). Total must be at least 1 hour (normally 1 to 1.5 hours)."
+          "text": "Time spent: business (start–end) and home (start–end). Total must be at least 1 hour (normally 1 to 1.5 hours).",
+          "guidance": "Yes needs the time spent at the business (start–end) and at the home (start–end), adding up to at least 1 hour. Times given but under 1 hour in total, or only one place timed = Half."
         },
         {
           "id": "A4",
@@ -83,6 +86,7 @@
           "pts": 2,
           "must": false,
           "text": "Photos taken and uploaded: signboard, QR code, FULL stock, purchase bills, sales bills / register / khata, mandi receipts, every room of the house, household items, electricity meter, both business neighbours, both home neighbours, land / animals (if any), property papers.",
+          "guidance": "Yes needs the photos named (signboard, QR, stock, bills, rooms, meter, neighbours, papers …). \"Photos taken\" with no list = Half.",
           "required": {
             "cap": "Half",
             "phrases": "PHOTO",
@@ -166,7 +170,8 @@
           "sec": "B",
           "pts": 2,
           "must": false,
-          "text": "YOUR VIEW on each business: genuine and running — or doubt (borrowed stock, arranged setup, too small for the claim). Say it clearly."
+          "text": "YOUR VIEW on each business: genuine and running — or doubt (borrowed stock, arranged setup, too small for the claim). Say it clearly.",
+          "guidance": "Only the BCM's OWN stated view counts: for each business, genuine and running — or his doubt. If the BCM gives no view, this is No even if the business sounds genuine; your own conclusion never earns credit."
         },
         {
           "id": "C1",
@@ -201,7 +206,7 @@
           "pts": 2,
           "must": false,
           "text": "OTHER INCOME of the WHOLE FAMILY (other than the main business, farm and dairy): each source of income, who in the family earns it, and any proof available. If there is no other income and the BCM says so clearly → mark YES (full points).",
-          "guidance": "Other income of the WHOLE family, other than the main business, farm and dairy: each source, who earns it, and any proof. A clear statement that there is no other income = Yes.",
+          "guidance": "Other income of the WHOLE family, other than the main business, farm and dairy: each source, who earns it, and any proof. A clear statement that there is no other income = Yes. Income of the main business itself (e.g. fees the family's business charges) is not other income.",
           "absence_counts": true
         },
         {
@@ -210,7 +215,7 @@
           "pts": 4,
           "must": true,
           "text": "All ACTIVE loans in the CRIF of borrower and co-borrowers — lender, EMI, outstanding — discussed with the customer. Closed loans need NOT be discussed.",
-          "guidance": "Only ACTIVE loans in the CRIF of the borrower and co-borrowers — lender, EMI, outstanding — discussed with the customer. Closed loans need NOT be discussed. Guarantor loans and loans outside the CRIF are no longer required. A clear statement that there are no active loans = Yes.",
+          "guidance": "Only ACTIVE loans in the CRIF of the borrower and co-borrowers — lender, EMI, outstanding — discussed with the customer, for EVERY person. One person's loans mentioned without lender / EMI / outstanding = Half. Closed loans need NOT be discussed. Guarantor loans and loans outside the CRIF are no longer required. A clear statement that there are no active loans = Yes.",
           "absence_counts": true
         },
         {
@@ -228,7 +233,7 @@
           "pts": 2,
           "must": false,
           "text": "Approximate family expenses per month (overall figure is enough). School fees may or may not be mentioned. Next-12-month expenses NOT needed.",
-          "guidance": "An approximate overall monthly family expense figure is enough for Yes. School fees are optional. Next-12-month expenses are NOT needed."
+          "guidance": "An approximate overall monthly family expense figure is enough for Yes. School fees are optional. Next-12-month expenses are NOT needed. Income figures (sales, fees charged) are not expenses and never answer this item."
         },
         {
           "id": "D4",
@@ -312,7 +317,7 @@
           "pts": 3,
           "must": false,
           "text": "Papers genuine? (registry seal and number, pages complete, Panchayat seal / signature). Already mortgaged with any other bank / finance company? Original papers lying with any other lender? Asked the family; checked CRIF for secured loans. For panchayat property: Patta / SVAMITVA record checked. If papers are NOT with the borrower and the BCM says so clearly (and when they will be given) → do NOT cut points for the paper checks; mortgaged-elsewhere question must still be asked.",
-          "guidance": "If the papers are NOT with the borrower and the BCM says so clearly (and when they will be given), do not cut points for the paper-genuineness checks. The question whether the property is already mortgaged elsewhere must still be asked."
+          "guidance": "If the papers are NOT with the borrower and the BCM says so clearly (and when they will be given), do not cut points for the paper-genuineness checks. The question whether the property is already mortgaged elsewhere must still be asked. An existing property loan / BT lender disclosed but genuineness not said = Half. A BT mentioned with neither where the originals are nor the mortgage addressed = No."
         },
         {
           "id": "F4",
@@ -335,14 +340,16 @@
           "sec": "G",
           "pts": 3,
           "must": false,
-          "text": "Loan purpose: how much for what, where, when; is the need visible on the ground (empty shelves, loans to be closed); not a restricted use."
+          "text": "Loan purpose: how much for what, where, when; is the need visible on the ground (empty shelves, loans to be closed); not a restricted use.",
+          "guidance": "Yes needs how much, for what, where and when, and that the need is visible on the ground (empty shelves, loans to be closed). Purpose given but no timeline or amount = Half. A restricted use (milch animals, speculation, new / unrelated business, buying land, illegal) is a red flag."
         },
         {
           "id": "G2",
           "sec": "G",
           "pts": 4,
           "must": true,
-          "text": "INTENT & INTEGRITY — answer each one clearly: (1) business genuine? (2) sales and purchase numbers true or inflated? (3) defaults justified? (4) regular defaulter? (5) family aware and supportive? (6) all property owners on the loan? (7) papers genuine? (8) customer open or evasive about accounts, bills, loans? (9) any middleman or commission?"
+          "text": "INTENT & INTEGRITY — answer each one clearly: (1) business genuine? (2) sales and purchase numbers true or inflated? (3) defaults justified? (4) regular defaulter? (5) family aware and supportive? (6) all property owners on the loan? (7) papers genuine? (8) customer open or evasive about accounts, bills, loans? (9) any middleman or commission?",
+          "guidance": "Yes needs a clear answer to EACH of the nine questions (business genuine, numbers true, defaults justified, regular defaulter, family aware, all owners on the loan, papers genuine, customer open or evasive, middleman / commission). Some answered = Half; none = No."
         },
         {
           "id": "G3",
@@ -358,7 +365,8 @@
           "sec": "G",
           "pts": 2,
           "must": false,
-          "text": "What you could NOT verify — say it honestly. Your overall view: total family income vs loan asked, ability and intention to repay. (This is your view — the decision is taken later on PRAGATI.)"
+          "text": "What you could NOT verify — say it honestly. Your overall view: total family income vs loan asked, ability and intention to repay. (This is your view — the decision is taken later on PRAGATI.)",
+          "guidance": "Two parts, both needed for Yes: (1) what the BCM could NOT verify, said honestly, AND (2) his overall view — total family income vs loan asked, ability and intention to repay. Only one part = Half."
         }
       ]
     },
@@ -413,6 +421,7 @@
           "pts": 3,
           "must": true,
           "text": "Say at the start: \"Yeh call record ho rahi hai, aapke loan verification ke liye.\" Then state Application ID, customer name and village/town.",
+          "guidance": "Yes needs the recording notice (\"yeh call record ho rahi hai\") AND the Application ID, customer name and village/town. Notice given but some of the three missing = Half.",
           "required": {
             "cap": "Half",
             "phrases": "RECORDING",
@@ -424,7 +433,8 @@
           "sec": "A",
           "pts": 3,
           "must": true,
-          "text": "Confirm you are talking to the MAIN BORROWER himself / herself — full name, this is his own number (on video: face matches the KYC photo). Not a relative, agent or anyone else."
+          "text": "Confirm you are talking to the MAIN BORROWER himself / herself — full name, this is his own number (on video: face matches the KYC photo). Not a relative, agent or anyone else.",
+          "guidance": "Yes needs the BM to confirm he is talking to the MAIN BORROWER — full name, and that this is his own number. Only a first name or a partial confirmation = Half. Talking to a relative / agent instead = No."
         },
         {
           "id": "A3",
@@ -456,6 +466,7 @@
           "pts": 4,
           "must": true,
           "text": "LOGIN FEE: how much was collected, by WHOM (must be the Prodigee RM himself), and was a receipt given. Amount must match PRAGATI.",
+          "guidance": "Yes needs all three: the login-fee AMOUNT, WHO collected it (must be the Prodigee RM himself), and whether a RECEIPT was given. Some of the three = Half.",
           "required": {
             "cap": "Half",
             "phrases": "LOGINFEE",
@@ -468,6 +479,7 @@
           "pts": 4,
           "must": true,
           "text": "Ask directly: any agent, broker, DSA or connector in between? Did ANYONE ask for commission, fees or money for this loan? Tell the customer: Prodigee has ZERO COMMISSION — pay nobody.",
+          "guidance": "Two parts, both needed for Yes: the BM asks directly about any agent / broker / DSA / connector or anyone asking for commission or money, AND tells the customer Prodigee has ZERO COMMISSION — pay nobody. Only one part = Half.",
           "required": {
             "cap": "Half",
             "phrases": "COMMISSION",
@@ -480,6 +492,7 @@
           "pts": 2,
           "must": true,
           "text": "Customer clearly understands: this is a BUSINESS Loan Against Property — the property will be MORTGAGED to Prodigee.",
+          "guidance": "Yes needs the BM to make clear this is a BUSINESS Loan Against Property and the property will be MORTGAGED to Prodigee, and the customer understands. Words about another lender's loan or process do not count.",
           "required": {
             "cap": "Half",
             "phrases": "MORTGAGE",
@@ -499,7 +512,8 @@
           "sec": "C",
           "pts": 2,
           "must": false,
-          "text": "END USE: what the money is for — how much, for what, when. Business-linked and not a restricted use."
+          "text": "END USE: what the money is for — how much, for what, when. Business-linked and not a restricted use.",
+          "guidance": "Yes needs how much, for what and when, and a business-linked use. End use stated but no timeline or amount = Half. A restricted use (milch animals, speculation, new / unrelated business, buying land, illegal) is a red flag."
         },
         {
           "id": "C4",
@@ -520,7 +534,8 @@
           "sec": "D",
           "pts": 6,
           "must": false,
-          "text": "PRIMARY BUSINESS: what, where, since when, who runs it. Average DAILY sales / income and MONTHLY income — in the customer's own figures."
+          "text": "PRIMARY BUSINESS: what, where, since when, who runs it. Average DAILY sales / income and MONTHLY income — in the customer's own figures.",
+          "guidance": "Yes needs what, where, since when and who runs it, AND average DAILY sales / income and MONTHLY income in the CUSTOMER's own figures. Figures the BM said first and the customer only agreed to = at most Half."
         },
         {
           "id": "D2",
@@ -555,7 +570,7 @@
           "pts": 6,
           "must": true,
           "text": "Ask the customer: is the income of the WHOLE HOUSEHOLD put together more than Rs. 30,000 per month (NOT counting agriculture income)? Yes / No.",
-          "guidance": "The BM ASKS whether the income of the WHOLE HOUSEHOLD put together is more than Rs. 30,000 per month, not counting agriculture income, and gets a Yes / No answer = Yes. The Rs. 15,000 single-earner test and a sufficiency opinion are NOT required."
+          "guidance": "The BM ASKS whether the income of the WHOLE HOUSEHOLD put together is more than Rs. 30,000 per month, not counting agriculture income, and gets a Yes / No answer = Yes. The Rs. 15,000 single-earner test and a sufficiency opinion are NOT required. The EMI the customer says he can pay is not his income and never answers this item."
         },
         {
           "id": "E1",
@@ -581,7 +596,7 @@
           "pts": 5,
           "must": true,
           "text": "APPLIED ANYWHERE ELSE? Which bank / NBFC, how much, when, and the STATUS — sanctioned / rejected / pending — and why.",
-          "guidance": "Which bank / NBFC, how much, when, the STATUS and why. The customer clearly saying he has applied nowhere else = Yes. The total amount sought from all lenders is NOT required.",
+          "guidance": "Which bank / NBFC, how much, when, the STATUS and why. The customer clearly saying he has applied nowhere else = Yes. The total amount sought from all lenders is NOT required. Only a question about OTHER loan applications counts — a question about commission or money does not answer this item.",
           "absence_counts": true
         },
         {
@@ -589,7 +604,8 @@
           "sec": "F",
           "pts": 4,
           "must": false,
-          "text": "WHICH PROPERTY will be mortgaged: house / shop / plot, where, self-occupied or rented out, approximate size."
+          "text": "WHICH PROPERTY will be mortgaged: house / shop / plot, where, self-occupied or rented out, approximate size.",
+          "guidance": "Yes needs WHICH property will be mortgaged: house / shop / plot, where, self-occupied or rented out, approximate size. The end use, farm land or the business do not answer this item unless named as the property to be mortgaged."
         },
         {
           "id": "F2",
@@ -617,14 +633,16 @@
           "sec": "F",
           "pts": 4,
           "must": true,
-          "text": "OWNERS: who all are the owners of the property — will ALL of them come as CO-BORROWERS? FEMALE CO-BORROWER IS MANDATORY — wife (or mother, if unmarried): her name, and has she agreed?"
+          "text": "OWNERS: who all are the owners of the property — will ALL of them come as CO-BORROWERS? FEMALE CO-BORROWER IS MANDATORY — wife (or mother, if unmarried): her name, and has she agreed?",
+          "guidance": "Two parts, both needed for Yes: ALL owners of the property will come as co-borrowers, AND the FEMALE CO-BORROWER (wife, or mother if unmarried) is named and has agreed. Only one part = Half."
         },
         {
           "id": "G1",
           "sec": "G",
           "pts": 3,
           "must": false,
-          "text": "Call 5 to 15 minutes, both sides audible end to end. Open questions — the customer speaks first; no feeding of figures; nobody prompting him in the background."
+          "text": "Call 5 to 15 minutes, both sides audible end to end. Open questions — the customer speaks first; no feeding of figures; nobody prompting him in the background.",
+          "guidance": "Yes needs all of: call 5 to 15 minutes, both sides audible end to end, open questions (the customer speaks first; no figures fed), nobody prompting in the background. One part failing (e.g. under 5 minutes, or figures fed) = Half; most failing = No."
         },
         {
           "id": "G2",
@@ -632,6 +650,7 @@
           "pts": 3,
           "must": false,
           "text": "Tell the customer the next steps: the file goes to the Credit Team; a Credit call will come; then the BCM will visit the business and the home. Clean Track Reward (last 3 EMIs waived on clean repayment). Pay nobody any commission.",
+          "guidance": "Yes needs the next steps (file goes to the Credit Team → a Credit call → the BCM visits business and home), the Clean Track Reward, and \"pay nobody any commission\". Some of these = Half.",
           "required": {
             "cap": "Half",
             "phrases": "CLEANTRACK",
@@ -698,6 +717,7 @@
           "pts": 2,
           "must": true,
           "text": "Say at the start: \"Yeh call record ho rahi hai, loan verification ke liye.\" State Application ID, customer name and village/town.",
+          "guidance": "Yes needs the recording notice (\"yeh call record ho rahi hai\") AND the Application ID, customer name and village/town. Notice given but some of the three missing = Half.",
           "required": {
             "cap": "Half",
             "phrases": "RECORDING",
@@ -709,7 +729,8 @@
           "sec": "A",
           "pts": 2,
           "must": true,
-          "text": "Confirm you are talking to the MAIN BORROWER himself / herself — full name, on the applicant's own mobile number. Not a relative, agent or anyone else."
+          "text": "Confirm you are talking to the MAIN BORROWER himself / herself — full name, on the applicant's own mobile number. Not a relative, agent or anyone else.",
+          "guidance": "Yes needs the RCM to confirm he is talking to the MAIN BORROWER — full name, on the applicant's own mobile number. Both confirmed = Yes; only partly (first name only, number not confirmed) = Half."
         },
         {
           "id": "A3",
@@ -732,14 +753,16 @@
           "sec": "B",
           "pts": 3,
           "must": true,
-          "text": "LOAN AMOUNT: the customer states it himself (do NOT lead with the figure). Must be within 10% of the CAM amount — a bigger gap is a red flag (RF-2)."
+          "text": "LOAN AMOUNT: the customer states it himself (do NOT lead with the figure). Must be within 10% of the CAM amount — a bigger gap is a red flag (RF-2).",
+          "guidance": "The CUSTOMER must state the loan amount himself. If the RCM said the figure first and the customer only agreed, it is Half and the note says \"Led by officer\". If the CAM amount is not available, do not cut for the 10% comparison."
         },
         {
           "id": "B2",
           "sec": "B",
           "pts": 4,
           "must": true,
-          "text": "BCM VISIT VERIFIED: \"Prodigee se kaun aaye the?\" — who came, did he see the business (EVERY income activity) AND the home? Visit not done or incomplete = file returned for physical PD again (RF-12)."
+          "text": "BCM VISIT VERIFIED: \"Prodigee se kaun aaye the?\" — who came, did he see the business (EVERY income activity) AND the home? Visit not done or incomplete = file returned for physical PD again (RF-12).",
+          "guidance": "Yes needs: who came from Prodigee — named by the CUSTOMER (a name the RCM supplies is the RCM's answer) — AND that he saw the business (every income activity) AND the home. A leading question (\"aaye honge … sab dekha hoga\") = at most Half."
         },
         {
           "id": "B3",
@@ -759,6 +782,7 @@
           "pts": 3,
           "must": true,
           "text": "Customer clearly understands: BUSINESS Loan Against Property — property will be MORTGAGED and the ORIGINAL papers deposited with Prodigee.",
+          "guidance": "Yes needs Prodigee's loan explained as a BUSINESS Loan Against Property — the property will be MORTGAGED and the ORIGINAL papers deposited with Prodigee — and the customer understands. What another lender or a notary told the customer does not count. Never explained = No.",
           "required": {
             "cap": "Half",
             "phrases": "MORTGAGE",
@@ -793,42 +817,48 @@
           "sec": "C",
           "pts": 4,
           "must": true,
-          "text": "END USE in the customer's own words — open question, do not read out the declared purpose. Probe: kitna, kahan, kab. Must match the End-Use Declaration / CAM (mismatch = RF-3)."
+          "text": "END USE in the customer's own words — open question, do not read out the declared purpose. Probe: kitna, kahan, kab. Must match the End-Use Declaration / CAM (mismatch = RF-3).",
+          "guidance": "In the CUSTOMER's own words (not the declared purpose read out): how much (kitna), where (kahan), when (kab). Purpose stated but no timeline or amount = Half. A purpose the RCM read out and the customer only agreed to = at most Half."
         },
         {
           "id": "C2",
           "sec": "C",
           "pts": 3,
           "must": true,
-          "text": "RESTRICTED USE ruled out: not speculation, not a new / unrelated business, not purchase of milch animals, nothing illegal."
+          "text": "RESTRICTED USE ruled out: not speculation, not a new / unrelated business, not purchase of milch animals, nothing illegal.",
+          "guidance": "Yes needs the RCM to establish the use is NOT restricted. If the stated use IS restricted — purchase of milch animals (gaay / bhains), speculation, a new or unrelated business, anything illegal — this item is No and RF-3 must be raised. Equipment, stock or tools for the EXISTING business are a valid use."
         },
         {
           "id": "C3",
           "sec": "C",
           "pts": 3,
           "must": false,
-          "text": "UTILISATION PLAN: how much goes where and by when — break-up for mixed use (e.g. stock + closing other loans)."
+          "text": "UTILISATION PLAN: how much goes where and by when — break-up for mixed use (e.g. stock + closing other loans).",
+          "guidance": "Yes needs how much goes where and by when — a break-up for mixed use (e.g. stock + closing other loans). Partly given = Half. No utilisation plan = No."
         },
         {
           "id": "D1",
           "sec": "D",
           "pts": 3,
           "must": false,
-          "text": "EVERY BUSINESS / income stream the CAM counts: what, where, since when, who runs it; scale — staff, customers per day, stock, capacity. Consistent with the PD Report?"
+          "text": "EVERY BUSINESS / income stream the CAM counts: what, where, since when, who runs it; scale — staff, customers per day, stock, capacity. Consistent with the PD Report?",
+          "guidance": "Yes needs, for EVERY income stream the CAM counts: what, where, since when, who runs it, and scale (staff, customers per day, stock, capacity). Some streams or some details missing = Half."
         },
         {
           "id": "D2",
           "sec": "D",
           "pts": 6,
           "must": true,
-          "text": "INCOME GRILLED per business: daily / monthly sales, profit margin %, lean season — customer's figures first. Ask for PROOF (bills, parchi, register, bank / AA credits). Within 20% of the CAM assessed income? Bigger gap = RF-4 (CAM back to BCM)."
+          "text": "INCOME GRILLED per business: daily / monthly sales, profit margin %, lean season — customer's figures first. Ask for PROOF (bills, parchi, register, bank / AA credits). Within 20% of the CAM assessed income? Bigger gap = RF-4 (CAM back to BCM).",
+          "guidance": "Per business, the CUSTOMER's figures first: daily / monthly sales, profit margin, lean season — AND proof asked for (bills, parchi, register, bank / AA credits). Income figures the RCM said first and the customer only agreed to = at most Half. If the CAM income is not available, do not cut for the 20% comparison."
         },
         {
           "id": "D3",
           "sec": "D",
           "pts": 2,
           "must": false,
-          "text": "REFERENCES: 2–3 names and mobile numbers of people he deals with — supplier, buyer, thekedar, society — to corroborate the main income."
+          "text": "REFERENCES: 2–3 names and mobile numbers of people he deals with — supplier, buyer, thekedar, society — to corroborate the main income.",
+          "guidance": "Yes needs 2–3 references (supplier, buyer, thekedar, society) with names AND mobile numbers. Names without numbers, or only one reference = Half."
         },
         {
           "id": "D4",
@@ -866,7 +896,7 @@
           "pts": 5,
           "must": true,
           "text": "ACTIVE LOANS ONLY — company, EMI, since when — listed by the customer and reconciled by you against EVERY ACTIVE loan in the bureau and the CAM obligation table. Closed loans need NOT be checked. Any active loan not in the CAM = RF-5 (re-run FOIR).",
-          "guidance": "ACTIVE loans only — company, EMI, since when — listed by the customer and reconciled by the RCM. Closed loans need NOT be checked. A clear statement that there are no active loans = Yes.",
+          "guidance": "ACTIVE loans only — company, EMI, since when — listed by the customer and reconciled by the RCM, for EVERY person (borrower, wife, son, co-borrowers). One person's loans without lender or EMI = Half. Each bureau loan read out by the RCM and confirmed by the customer counts as reconciled. Closed loans need NOT be checked. A clear statement that there are no active loans = Yes.",
           "absence_counts": true
         },
         {
@@ -883,21 +913,26 @@
           "sec": "E",
           "pts": 2,
           "must": false,
-          "text": "ENQUIRIES in the last 3 months: applied anywhere else? What happened — approved / rejected (why) / withdrawn / pending? Check against the bureau enquiry list."
+          "text": "ENQUIRIES in the last 3 months: applied anywhere else? What happened — approved / rejected (why) / withdrawn / pending? Check against the bureau enquiry list.",
+          "guidance": "Yes needs whether he applied anywhere else in the last 3 months AND what happened to each (approved / rejected and why / withdrawn / pending). Asked but the status not established = Half. The customer clearly saying he applied nowhere else = Yes; the RCM answering for him is not the customer's answer.",
+          "absence_counts": true
         },
         {
           "id": "E4",
           "sec": "E",
           "pts": 2,
           "must": false,
-          "text": "BOUNCES / OVERDUE: any EMI late or bounced? Any overdue today? Answer must match the bureau and AA; an admitted overdue is cleared before sanction."
+          "text": "BOUNCES / OVERDUE: any EMI late or bounced? Any overdue today? Answer must match the bureau and AA; an admitted overdue is cleared before sanction.",
+          "guidance": "Any EMI late or bounced, any overdue today. A clear \"no bounce, no overdue\" = Yes. \"No bounce on group loans\" means group loans EXIST — it is not \"no group loans\".",
+          "absence_counts": true
         },
         {
           "id": "F1",
           "sec": "F",
           "pts": 2,
           "must": false,
-          "text": "FAMILY: how many members, how many dependent, monthly household expense — within one of the CAM family table."
+          "text": "FAMILY: how many members, how many dependent, monthly household expense — within one of the CAM family table.",
+          "guidance": "Yes needs how many family members, how many dependent, AND the monthly household expense. What is LEFT after expenses (surplus) is not the expense. An expense figure the RCM said first = at most Half."
         },
         {
           "id": "F2",
@@ -912,7 +947,8 @@
           "sec": "F",
           "pts": 3,
           "must": false,
-          "text": "PROPERTY OWNER & HEIRS: in whose name; if ancestral — do brothers / sisters / heirs have a share; are all of them in the loan or giving NOC?"
+          "text": "PROPERTY OWNER & HEIRS: in whose name; if ancestral — do brothers / sisters / heirs have a share; are all of them in the loan or giving NOC?",
+          "guidance": "The COLLATERAL property's owner as per papers; if ancestral, whether brothers / sisters / heirs have a share and whether all are in the loan or giving NOC. Farm land, its owner and its heirs never answer this item."
         },
         {
           "id": "G1",
@@ -920,6 +956,7 @@
           "pts": 3,
           "must": false,
           "text": "WHICH PROPERTY: house / shop / plot, where; the ACTUAL owner as per papers; which ORIGINAL papers — registry, rin pustika, patta, naksha. Same property as the CAM / technical report?",
+          "guidance": "Yes needs which property and where, the ACTUAL owner as per papers, and which ORIGINAL papers (registry, rin pustika, patta, naksha). Farm land is not the collateral property.",
           "required": {
             "cap": "Half",
             "phrases": "PAPERS",
@@ -953,14 +990,16 @@
           "sec": "H",
           "pts": 3,
           "must": false,
-          "text": "EMI CAPACITY: \"kitni EMI aaram se de payenge, kis kamai se?\" — a figure tied to a specific cashflow; makes sense against stated income and loans (fails = RF-9)."
+          "text": "EMI CAPACITY: \"kitni EMI aaram se de payenge, kis kamai se?\" — a figure tied to a specific cashflow; makes sense against stated income and loans (fails = RF-9).",
+          "guidance": "Yes needs an EMI figure the customer can pay comfortably, tied to a specific income (\"kis kamai se\"). A figure with no income source = Half. Never asked = No. EMI capacity is not income."
         },
         {
           "id": "H2",
           "sec": "H",
           "pts": 2,
           "must": false,
-          "text": "SURPLUS ALOUD: income − household expense − existing EMIs = surplus; does the new EMI fit? Consistent with the CAM surplus."
+          "text": "SURPLUS ALOUD: income − household expense − existing EMIs = surplus; does the new EMI fit? Consistent with the CAM surplus.",
+          "guidance": "Yes needs the surplus worked out ALOUD on the call: income − household expense − existing EMIs, and whether the new EMI fits. Partly worked out = Half. Never calculated aloud = No."
         },
         {
           "id": "H3",
@@ -979,14 +1018,16 @@
           "sec": "I",
           "pts": 3,
           "must": false,
-          "text": "Say: ZERO COMMISSION — nobody is to be paid; all charges official and in writing. Indicative EMI for the applied amount — clearly indicative, not a promise."
+          "text": "Say: ZERO COMMISSION — nobody is to be paid; all charges official and in writing. Indicative EMI for the applied amount — clearly indicative, not a promise.",
+          "guidance": "Two parts, both needed for Yes: ZERO COMMISSION (nobody is to be paid; all charges official and in writing) AND an indicative EMI for the applied amount, clearly called indicative / not a promise. An EMI or amount stated as certain = at most Half."
         },
         {
           "id": "I2",
           "sec": "I",
           "pts": 2,
           "must": false,
-          "text": "Confirm once more: BUSINESS Loan Against Property, mortgage — the customer is not expecting an unsecured loan, a government scheme or any waiver (RF-8)."
+          "text": "Confirm once more: BUSINESS Loan Against Property, mortgage — the customer is not expecting an unsecured loan, a government scheme or any waiver (RF-8).",
+          "guidance": "Yes needs the RCM to confirm once more: BUSINESS Loan Against Property with mortgage, and that the customer is not expecting an unsecured loan, a government scheme or any waiver. Never confirmed = No."
         },
         {
           "id": "I3",
@@ -994,6 +1035,7 @@
           "pts": 3,
           "must": false,
           "text": "NEXT STEPS told: pending documents → if approved, SOFT SANCTION LETTER → SANCTION LETTER with KFS → DISBURSEMENT; the Operations team will call. How to complain (branch / nodal officer). \"Aapka koi sawaal?\" — answered.",
+          "guidance": "Yes needs the full sequence (pending documents → soft sanction letter → sanction letter with KFS → disbursement; the Operations team will call), how to complain (branch / nodal officer), and \"aapka koi sawaal?\". Only part of it (e.g. \"sanction hoga to letter milega\") = Half.",
           "required": {
             "cap": "Half",
             "phrases": "NEXTSTEPS",

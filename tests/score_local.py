@@ -79,7 +79,8 @@ def score(evaluation_id, version):
     audit = handler.audit_evidence_relevance(scoring_transcript, segments, items, criteria,
                                              absence_rule=absence_rule)
     handler.enforce_required_utterances(transcript, items, call_type, version)
-    red_flags = handler.extract_red_flags(transcript, segments, call_type, version)
+    flag_data = handler.extract_red_flags(transcript, segments, call_type, version)
+    red_flags, warning_signs = flag_data['red_flags'], flag_data['warning_signs']
     other_income = handler.has_other_income(profile)
     scoring = handler.calculate_scores({'items': items, '_duration_secs': dur}, call_type,
                                        other_income=other_income, version=version)
@@ -90,7 +91,8 @@ def score(evaluation_id, version):
         'call_type': call_type, 'scorecard_version': version,
         'scorecard_label': scorecards.label(version), 'duration_seconds': dur,
         'speaker_count': speaker_count, 'transcript_chars': len(transcript),
-        'evidence_audit': audit, 'red_flags': red_flags, 'other_income': other_income,
+        'evidence_audit': audit, 'red_flags': red_flags, 'warning_signs': warning_signs,
+        'other_income': other_income,
         'header': header, 'items': items, 'summary': {}, 'scoring': scoring,
         'evaluator_model': handler.BEDROCK_MODEL_ID,
         'evaluated_at': handler.datetime.utcnow().isoformat(),

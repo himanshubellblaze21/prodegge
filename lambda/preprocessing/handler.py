@@ -1,17 +1,21 @@
 """
 Preprocessing Lambda — Prodigee Finance V2.1
-Triggered by S3 ObjectCreated event when audio is uploaded.
+Converts recordings Transcribe cannot read, then starts transcription.
 
 Key behaviour:
-- Accepts all common audio formats including raw AAC (.aac)
-- For formats Transcribe cannot process (aac, opus, wma, 3gp):
-  uses ffmpeg (/opt/bin/ffmpeg from Lambda layer) to convert to MP3
-  and re-uploads the MP3 to S3, then triggers transcription on the MP3
+- Invoked by the API (POST /upload/complete) for formats Transcribe cannot
+  process (aac, opus, wma, 3gp, caf) with the evaluation's keys in the payload
+- Uses ffmpeg (/opt/bin/ffmpeg from Lambda layer) to convert to MP3, uploads
+  the MP3 next to the original and triggers transcription on the MP3
 - Passes call_type, application_id, language_code to transcription Lambda
+- On failure the evaluation is marked FAILED with the reason, never left stuck
+- S3 upload events are acknowledged and ignored: POST /upload/complete is the
+  one place transcription starts, so nothing is transcribed twice. (This S3
+  path once looked the record up with scan(Limit=5), which only reads the
+  first 5 items of the table, so it never found it and converted nothing.)
 """
 import json, boto3, os, subprocess, tempfile
 from datetime import datetime
-from decimal import Decimal
 
 s3_client    = boto3.client('s3')
 dynamodb     = boto3.resource('dynamodb')
@@ -59,104 +63,68 @@ def convert_to_mp3(bucket: str, source_key: str) -> str:
 
 def lambda_handler(event, context):
     print(f"Preprocessing event: {json.dumps(event)}")
-    try:
-        if 'Records' not in event:
-            return {'statusCode': 200, 'body': 'No S3 records'}
 
+    if 'Records' in event:
         for record in event['Records']:
-            bucket       = record['s3']['bucket']['name']
-            recording_key = record['s3']['object']['key']
-            print(f"Processing: s3://{bucket}/{recording_key}")
+            print(f"S3 upload {record['s3']['object']['key']}: nothing to do — "
+                  f"POST /upload/complete starts conversion / transcription")
+        return {'statusCode': 200, 'body': 'S3 event ignored'}
 
-            parts = recording_key.split('/')
-            if len(parts) < 3:
-                print(f"Invalid key format: {recording_key}")
-                continue
+    evaluation_id = event['evaluation_id']
+    created_at    = event['created_at']
+    recording_key = event['recording_s3_key']
+    table = dynamodb.Table(DYNAMODB_TABLE)
+    key   = {'evaluation_id': evaluation_id, 'created_at': created_at}
 
-            evaluation_id  = parts[-1].split('.')[0]
-            application_id = parts[1]
+    def set_status(status, extra_expr='', **values):
+        table.update_item(
+            Key=key,
+            UpdateExpression='SET #s=:s' + extra_expr,
+            ExpressionAttributeNames={'#s': 'status'},
+            ExpressionAttributeValues={':s': status, **values}
+        )
 
-            # Find DynamoDB record (retry for race condition)
-            table = dynamodb.Table(DYNAMODB_TABLE)
-            item  = None
-            import time
-            for attempt in range(6):
-                resp = table.scan(
-                    FilterExpression='evaluation_id = :eid',
-                    ExpressionAttributeValues={':eid': evaluation_id},
-                    Limit=5
-                )
-                if resp.get('Items'):
-                    item = resp['Items'][0]
-                    break
-                print(f"DynamoDB retry {attempt+1}...")
-                time.sleep(2)
+    try:
+        set_status('PREPROCESSING', ', preprocessing_started_at=:t', **{':t': datetime.utcnow().isoformat()})
 
-            if not item:
-                print(f"DynamoDB record not found for {evaluation_id} — skipping")
-                continue
+        # Validate
+        meta    = s3_client.head_object(Bucket=RECORDINGS_BUCKET, Key=recording_key)
+        size_mb = meta['ContentLength'] / (1024 * 1024)
+        ext     = recording_key.rsplit('.', 1)[-1].lower() if '.' in recording_key else ''
+        if size_mb > 500:
+            raise ValueError(f"File {size_mb:.0f} MB exceeds 500 MB limit")
+        if ext not in ALL_FORMATS:
+            raise ValueError(f"Format .{ext} not supported. Accepted: {sorted(ALL_FORMATS)}")
+        print(f"File: {size_mb:.1f} MB, format: .{ext}")
 
-            created_at = item['created_at']
-            call_type  = item.get('call_type', 'AUTO_DETECT')
-            lang       = item.get('language_code', 'hi-IN')
-            app_id     = item.get('application_id', application_id)
+        # Convert if needed
+        actual_key = recording_key
+        if ext in NEEDS_CONVERSION:
+            print(f".{ext} needs conversion → MP3")
+            actual_key = convert_to_mp3(RECORDINGS_BUCKET, recording_key)
 
-            # Mark PREPROCESSING
-            table.update_item(
-                Key={'evaluation_id': evaluation_id, 'created_at': created_at},
-                UpdateExpression='SET #s=:s, preprocessing_started_at=:t',
-                ExpressionAttributeNames={'#s': 'status'},
-                ExpressionAttributeValues={':s': 'PREPROCESSING', ':t': datetime.utcnow().isoformat()}
-            )
+        set_status('VALIDATED', ', preprocessing_completed_at=:t, recording_s3_key_processed=:k',
+                   **{':t': datetime.utcnow().isoformat(), ':k': actual_key})
 
-            # Validate
-            meta     = s3_client.head_object(Bucket=bucket, Key=recording_key)
-            size_mb  = meta['ContentLength'] / (1024 * 1024)
-            ext      = recording_key.rsplit('.', 1)[-1].lower() if '.' in recording_key else ''
-
-            if size_mb > 500:
-                raise ValueError(f"File {size_mb:.0f} MB exceeds 500 MB limit")
-            if ext not in ALL_FORMATS:
-                raise ValueError(f"Format .{ext} not supported. Accepted: {sorted(ALL_FORMATS)}")
-
-            print(f"File: {size_mb:.1f} MB, format: .{ext}")
-
-            # Convert if needed
-            actual_key = recording_key
-            if ext in NEEDS_CONVERSION:
-                print(f".{ext} needs conversion → MP3")
-                actual_key = convert_to_mp3(bucket, recording_key)
-
-            # Mark VALIDATED
-            table.update_item(
-                Key={'evaluation_id': evaluation_id, 'created_at': created_at},
-                UpdateExpression='SET #s=:s, preprocessing_completed_at=:t, recording_s3_key_processed=:k',
-                ExpressionAttributeNames={'#s': 'status'},
-                ExpressionAttributeValues={
-                    ':s': 'VALIDATED', ':t': datetime.utcnow().isoformat(),
-                    ':k': actual_key
-                }
-            )
-
-            # Trigger transcription
-            tx_payload = {
-                'evaluation_id':    evaluation_id,
-                'recording_s3_key': actual_key,
-                'created_at':       created_at,
-                'application_id':   app_id,
-                'call_type':        call_type,
-                'language_code':    lang,
-            }
-            resp = lambda_client.invoke(
-                FunctionName=os.environ.get('TRANSCRIPTION_LAMBDA_NAME', 'audio-pd-transcription-dev'),
-                InvocationType='Event',
-                Payload=json.dumps(tx_payload).encode()
-            )
-            print(f"Transcription triggered: {resp['StatusCode']}")
-
+        # Trigger transcription
+        tx_payload = {
+            'evaluation_id':    evaluation_id,
+            'recording_s3_key': actual_key,
+            'created_at':       created_at,
+            'application_id':   event.get('application_id'),
+            'call_type':        event.get('call_type', 'AUTO_DETECT'),
+            'language_code':    event.get('language_code', 'hi-IN'),
+        }
+        resp = lambda_client.invoke(
+            FunctionName=os.environ.get('TRANSCRIPTION_LAMBDA_NAME', 'audio-pd-transcription-dev'),
+            InvocationType='Event',
+            Payload=json.dumps(tx_payload).encode()
+        )
+        print(f"Transcription triggered: {resp['StatusCode']}")
         return {'statusCode': 200, 'body': 'OK'}
 
     except Exception as e:
         print(f"Preprocessing error: {e}")
         import traceback; traceback.print_exc()
+        set_status('FAILED', ', error_message=:e', **{':e': f"Audio conversion failed: {e}"[:500]})
         return {'statusCode': 500, 'body': json.dumps({'error': str(e)})}

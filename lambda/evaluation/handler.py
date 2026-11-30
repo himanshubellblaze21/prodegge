@@ -405,7 +405,7 @@ def detect_call_type(transcript: str, speaker_count: int, manual: str,
 
 
 # ── Bedrock call ──────────────────────────────────────────────────────────────
-def call_bedrock(prompt: str, label: str, temperature: float = 0.0) -> str:
+def call_bedrock(prompt: str, label: str, temperature: float = 0.0, rules: bool = True) -> str:
     # Converse works for every Bedrock model. Claude rejects temperature and
     # top_p together, so top_p is only sent to the models that used it.
     inference = {'maxTokens': MAX_OUTPUT_TOKENS, 'temperature': temperature}
@@ -413,7 +413,9 @@ def call_bedrock(prompt: str, label: str, temperature: float = 0.0) -> str:
         inference['topP'] = 0.9
     kwargs = {'modelId': BEDROCK_MODEL_ID, 'inferenceConfig': inference,
               'messages': [{'role': 'user', 'content': [{'text': prompt}]}]}
-    if EVALUATOR_RULES:
+    # The evaluator rules are for scoring. Sent with the call-type classifier,
+    # their BCM examples pulled short BM phone calls towards BCM_PHYSICAL_PD.
+    if EVALUATOR_RULES and rules:
         kwargs['system'] = [{'text': EVALUATOR_RULES}]
     if INTER_CALL_DELAY:
         time.sleep(INTER_CALL_DELAY)      # stay under the Bedrock rate quota
@@ -446,7 +448,8 @@ def _extract_json_object(text: str):
     raise ValueError("no JSON object found in model output")
 
 
-def call_bedrock_json(prompt: str, label: str, attempts: int = 3, temperature: float = 0.0):
+def call_bedrock_json(prompt: str, label: str, attempts: int = 3, temperature: float = 0.0,
+                      rules: bool = True):
     """
     call_bedrock + JSON parse, with retries.
 
@@ -466,7 +469,7 @@ def call_bedrock_json(prompt: str, label: str, attempts: int = 3, temperature: f
         )
         try:
             lbl = label if attempt == 1 else f"{label}#retry{attempt - 1}"
-            raw = call_bedrock(p, lbl, temperature) if temperature else call_bedrock(p, lbl)
+            raw = call_bedrock(p, lbl, temperature, rules)
             return _extract_json_object(raw)
         except Exception as e:
             last_err = e
@@ -1058,7 +1061,7 @@ def classify_call_type(transcript: str, speaker_count: int, manual: str,
 
     try:
         cp = build_calltype_classification_prompt(transcript, speaker_count, audio_duration_seconds)
-        cdata = call_bedrock_json(cp, "CLASSIFY")
+        cdata = call_bedrock_json(cp, "CLASSIFY", rules=False)
         result = cdata.get('call_type')
         if result in CANONICAL:
             confidence = str(cdata.get('confidence', 'unknown'))

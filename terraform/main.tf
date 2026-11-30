@@ -244,7 +244,9 @@ resource "aws_lambda_function" "preprocessing" {
   function_name    = "${var.project_name}-preprocessing-${var.environment}"
   role            = aws_iam_role.lambda_role.arn
   handler         = "handler.lambda_handler"
-  runtime         = "python3.11"
+  # 3.12 (Amazon Linux 2023): the ffmpeg in the ffmpeg-audio-convert layer needs
+  # glibc 2.27+, which the 3.11 runtime (Amazon Linux 2, glibc 2.26) lacks.
+  runtime         = "python3.12"
   timeout         = 300
   memory_size     = 512
   source_code_hash = data.archive_file.preprocessing_lambda.output_base64sha256

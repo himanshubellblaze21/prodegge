@@ -64,7 +64,7 @@ calls = {'n': 0}
 original = handler.call_bedrock
 
 
-def flaky(prompt, label):
+def flaky(prompt, label, *_):
     calls['n'] += 1
     if calls['n'] < 3:
         raise Exception("throttled")
@@ -79,7 +79,7 @@ check("made 3 attempts", calls['n'], 3)
 calls['n'] = 0
 
 
-def always_bad(prompt, label):
+def always_bad(prompt, label, *_):
     calls['n'] += 1
     return 'not json'
 
@@ -92,6 +92,31 @@ except Exception:
     check("raises after exhausting attempts", 'Exception', 'Exception')
 check("respected attempts=2", calls['n'], 2)
 handler.call_bedrock = original
+
+print("\nevaluator rules — sent with scoring calls, never with the call-type classifier")
+# The rules' BCM examples pulled a short BM phone call (eval-1ae423f9a9fe) to
+# BCM_PHYSICAL_PD in 2 of 3 runs; without them it was BM every time.
+sent = []
+
+
+class _FakeRuntime:
+    def converse(self, **kw):
+        sent.append(kw)
+        return {'output': {'message': {'content': [{'text':
+                '{"call_type": "BM_AUDIO_FI", "confidence": "high", "reason": "x"}'}]}},
+                'stopReason': 'end_turn'}
+
+
+_orig_runtime, _orig_delay = handler._runtime, handler.INTER_CALL_DELAY
+handler._runtime, handler.INTER_CALL_DELAY = (lambda: _FakeRuntime()), 0
+try:
+    handler.classify_call_type('Hello ' * 200, 2, 'AUTO_DETECT', 139)
+    handler.call_bedrock_json('p', 'SCORE')
+    check("rules file is loaded", bool(handler.EVALUATOR_RULES), True)
+    check("classifier call has no system prompt", 'system' in sent[0], False)
+    check("scoring call carries the rules", sent[-1].get('system', [{}])[0].get('text') == handler.EVALUATOR_RULES, True)
+finally:
+    handler._runtime, handler.INTER_CALL_DELAY = _orig_runtime, _orig_delay
 
 print("\ncalculate_scores — must match the client's Excel template formulas exactly")
 # Template: applicable = 100 (BM/RCM), scored = SUM(Yes->pts, Half->pts/2),
@@ -327,9 +352,16 @@ check("v2 MUST counts match the BCM V2.2 / BM, RCM V2.1 rulebooks (BCM 10 / BM 1
 check("v2 BCM adds D5 Comfortable EMI as a 4-point MUST item",
       [(c['pts'], c['must']) for c in handler.get_config('BCM_PHYSICAL_PD', '2')[0] if c['id'] == 'D5'],
       [(4, True)])
+_tmpl = lambda crit: [{k: c[k] for k in ('id', 'sec', 'pts', 'must', 'text')} for c in crit]
 for ct in ('BM_AUDIO_FI', 'RCM_AUDIO_PD'):
-    check(f"v2 {ct}: criteria unchanged from v1",
-          handler.get_config(ct, '2')[0], handler.get_config(ct, '1')[0])
+    # Same client template as v1; v2 only adds scoring guidance from the checklists.
+    check(f"v2 {ct}: template criteria unchanged from v1",
+          _tmpl(handler.get_config(ct, '2')[0]), _tmpl(handler.get_config(ct, '1')[0]))
+_v2 = {ct: {c['id']: c for c in handler.get_config(ct, '2')[0]} for ct in ('BCM_PHYSICAL_PD', 'BM_AUDIO_FI', 'RCM_AUDIO_PD')}
+check("v2 carries checklist guidance for the items Prodigee's corrections hinge on",
+      all(_v2[ct][cid].get('guidance') for ct, cid in (
+          ('BCM_PHYSICAL_PD', 'B9'), ('BCM_PHYSICAL_PD', 'G4'), ('BM_AUDIO_FI', 'E3'), ('BM_AUDIO_FI', 'F1'),
+          ('BM_AUDIO_FI', 'G1'), ('RCM_AUDIO_PD', 'B4'), ('RCM_AUDIO_PD', 'C2'), ('RCM_AUDIO_PD', 'H2'))), True)
 
 print("\nExcel value caching — the score must be readable without recalculating")
 # A formula written by openpyxl has no cached result, so every viewer that does
