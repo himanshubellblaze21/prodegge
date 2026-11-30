@@ -108,6 +108,13 @@ resource "aws_dynamodb_table" "evaluations" {
     type = "S"
   }
 
+  # Pragati jobs carry expires_at (7 days + 1): a backstop to the purge in
+  # lambda/pragati. Records without the attribute are never expired.
+  ttl {
+    attribute_name = "expires_at"
+    enabled        = true
+  }
+
   tags = var.tags
 }
 

@@ -50,6 +50,25 @@ variable "enable_transcribe_vocabulary" {
   default     = false
 }
 
+# ── Pragati integration (terraform/pragati.tf) ──────────────────────────────
+variable "pragati_stage" {
+  description = "uat (Bell Blaze sandbox, test recordings, mock receiver on) or prod"
+  type        = string
+  default     = "uat"
+}
+
+variable "pragati_callback_url" {
+  description = "Pragati webhook for results (empty = results only via GET /v1/evaluations/{job_id})"
+  type        = string
+  default     = ""
+}
+
+variable "pragati_allowed_source_ips" {
+  description = "Comma-separated Pragati outbound IPs allowed to call the API (empty = any; the API key is always checked)"
+  type        = string
+  default     = ""
+}
+
 variable "tags" {
   description = "Common tags for all resources"
   type        = map(string)

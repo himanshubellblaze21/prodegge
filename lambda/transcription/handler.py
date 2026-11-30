@@ -137,6 +137,9 @@ def lambda_handler(event, context):
                     'language_code':          language_code,
                     'audio_duration_seconds': dur,
                 }
+                # A caller that fixes the scorecard (the Pragati integration) passes it through.
+                if event.get('scorecard_version'):
+                    payload['scorecard_version'] = event['scorecard_version']
                 r = lc.invoke(
                     FunctionName=os.environ.get('EVALUATION_LAMBDA_NAME', 'audio-pd-evaluation-dev'),
                     InvocationType='Event',

@@ -115,6 +115,8 @@ def lambda_handler(event, context):
             'call_type':        event.get('call_type', 'AUTO_DETECT'),
             'language_code':    event.get('language_code', 'hi-IN'),
         }
+        if event.get('scorecard_version'):
+            tx_payload['scorecard_version'] = event['scorecard_version']
         resp = lambda_client.invoke(
             FunctionName=os.environ.get('TRANSCRIPTION_LAMBDA_NAME', 'audio-pd-transcription-dev'),
             InvocationType='Event',
