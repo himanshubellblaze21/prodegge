@@ -254,5 +254,84 @@ check("good signature -> 200", p.lambda_handler(ok_ev, Ctx())['statusCode'], 200
 bad_ev = {**ok_ev, 'headers': {**ok_ev['headers'], 'X-Signature': '00'}}
 check("bad signature -> 401", p.lambda_handler(bad_ev, Ctx())['statusCode'], 401)
 
+print("\ntick — callbacks due, audio deletion, stuck jobs, 7-day purge")
+from datetime import datetime, timedelta  # noqa: E402
+
+
+class TickTable(FakeTable):
+    def scan(self, **kw):
+        return {'Items': [dict(v) for v in self.items.values() if v.get('source') == 'pragati']}
+
+    def delete_item(self, Key):
+        self.items.pop((Key['evaluation_id'], Key['created_at']), None)
+
+    def update_item(self, Key, UpdateExpression, ExpressionAttributeValues, ExpressionAttributeNames=None, **kw):
+        if 'callback_lease' in UpdateExpression:     # claim(): always granted here
+            return
+        super().update_item(Key, UpdateExpression, ExpressionAttributeValues, ExpressionAttributeNames)
+
+
+class TickS3(FakeS3):
+    def __init__(self, objects):
+        super().__init__(objects)
+        self.deleted = []
+
+    def delete_object(self, Bucket, Key):
+        self.deleted.append(Key)
+
+    def delete_objects(self, Bucket, Delete):
+        self.deleted += [o['Key'] for o in Delete['Objects']]
+
+    def get_paginator(self, name):
+        objs = self.objects
+
+        class P:
+            def paginate(self, Bucket, Prefix):
+                return [{'Contents': [{'Key': k} for (b, k) in objs if b == Bucket and k.startswith(Prefix)]}]
+        return P()
+
+
+def iso(days=0, minutes=0):
+    return (datetime.utcnow() - timedelta(days=days, minutes=minutes)).isoformat()
+
+
+base = {'source': 'pragati', 'pragati_ref': 'r', 'recording_type': 'bcm_pd', 'matrix_version': 'V2.2',
+        'call_type': 'BCM_PHYSICAL_PD', 'scorecard_version': '2', 'callback_status': 'PENDING'}
+p.table = TickTable()
+jobs = {
+    'old':   {**base, 'evaluation_id': 'eval-000000000001', 'created_at': iso(days=8), 'status': 'COMPLETED',
+              'recording_s3_key': 'recordings/pragati/eval-000000000001.mp3'},
+    'stuck': {**base, 'evaluation_id': 'eval-000000000002', 'created_at': iso(minutes=150), 'status': 'EVALUATING'},
+    'busy':  {**base, 'evaluation_id': 'eval-000000000003', 'created_at': iso(minutes=5), 'status': 'TRANSCRIBING'},
+    'done':  {**done, **base, 'evaluation_id': 'eval-000000000004', 'created_at': iso(minutes=9),
+              'recording_s3_key': 'recordings/pragati/eval-000000000004.mp3'},
+    'later': {**done, **base, 'evaluation_id': 'eval-000000000005', 'created_at': iso(minutes=9),
+              'callback_status': 'RETRY', 'callback_next_at': time.time() + 600, 'audio_deleted_at': 'x'},
+}
+for j in jobs.values():
+    p.table.put_item(Item=dict(j))
+p.s3 = TickS3({**p.s3.objects,
+               ('rep', 'evaluations/eval-000000000001/evaluation-result.json'): {},
+               ('tx', 'transcripts/eval-000000000001/transcript.json'): {}})
+sent.clear()
+p.urllib.request.urlopen = fake_post(200)
+p.tick()
+state = {n: p.table.items.get((j['evaluation_id'], j['created_at'])) for n, j in jobs.items()}
+check("8-day-old job purged: record and files", (state['old'], sorted(k for k in p.s3.deleted if '000000000001' in k)),
+      (None, ['evaluations/eval-000000000001/evaluation-result.json', 'recordings/pragati/eval-000000000001.mp3',
+              'transcripts/eval-000000000001/transcript.json']))
+check("job running over 2 h -> FAILED, reported", (state['stuck']['status'], state['stuck']['callback_status']),
+      ('FAILED', 'DELIVERED'))
+check("job still running is left alone", (state['busy']['status'], state['busy']['callback_status'], state['busy'].get('audio_deleted_at')),
+      ('TRANSCRIBING', 'PENDING', None))
+check("finished job: audio deleted and callback delivered",
+      ('recordings/pragati/eval-000000000004.mp3' in p.s3.deleted, state['done']['callback_status']), (True, 'DELIVERED'))
+check("retry not yet due is not sent", state['later']['callback_status'], 'RETRY')
+check("exactly two callbacks sent (stuck + done)", len(sent), 2)
+p.CALLBACK_URL, sent[:] = '', []
+p.table.put_item(Item={**jobs['done'], 'evaluation_id': 'eval-000000000006', 'callback_status': 'PENDING'})
+p.tick()
+check("no webhook configured -> nothing sent (results via GET only)", len(sent), 0)
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

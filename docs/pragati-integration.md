@@ -107,9 +107,11 @@ return 200.
 
 ## 6. Timing and volume
 
-- Typical processing time: about 6–10 minutes per recording, plus up to 1
-  minute to the callback (UAT, 30 Nov 2026: 1.6-min BM call 6 min; 7.1-min BCM
-  and 18.6-min RCM recordings 10 min each, three running at once).
+- Typical processing time: about 6–10 minutes per recording, up to ~15 minutes
+  for long or AAC recordings when several run at once, plus up to 1 minute to
+  the callback (UAT, 30 Nov 2026: 1.6-min BM call 6 min; 7.1-min BCM and
+  18.6-min RCM recordings 10 min each, three at once; 14-min AAC RCM call
+  14 min alongside other scoring).
 - `items[].result` / `score` follow each matrix exactly; `not_evaluable: true`
   with a `reason` (and no item marks) when a recording cannot be scored against
   its matrix — e.g. a "BCM PD" that is an interview rather than the BCM's own
