@@ -1,0 +1,1133 @@
+{
+  "info": {
+    "name": "Pragati UAT — audio evaluation API",
+    "description": "Bell Blaze audio evaluation API for Prodigee PRAGATI (UAT). Import with the environment from tests/make_postman_env.py, paste the API key into api_key, then run folder 0, then \"Send recording\" in folders 1-4, wait ~6-10 min, then \"Get result\".",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "0 · Quick checks (no audio processed)",
+      "item": [
+        {
+          "name": "No API key → 401",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bcm-pd/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bcm-pd",
+                "evaluations"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"check-1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "BM type sent to the BCM endpoint → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bcm-pd/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bcm-pd",
+                "evaluations"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"check-2\",\n  \"recording_type\": \"bm_fi\",\n  \"matrix_version\": \"V2.1\",\n  \"audio_url\": \"{{audio_bm}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('says which endpoint', () => pm.expect(pm.response.json().error).to.include('bcm_pd'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported matrix version → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bm-fi/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bm-fi",
+                "evaluations"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"check-3\",\n  \"matrix_version\": \"V2.2\",\n  \"audio_url\": \"{{audio_bm}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "http (not https) link → 400",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/rcm-pd/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rcm-pd",
+                "evaluations"
+              ]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"check-4\",\n  \"matrix_version\": \"V2.1\",\n  \"audio_url\": \"http://example.com/a.mp3\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1 · BCM Physical PD (V2.2, 36 items)",
+      "description": "BCM self-audio narration.",
+      "item": [
+        {
+          "name": "Send recording",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bcm-pd/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bcm-pd",
+                "evaluations"
+              ]
+            },
+            "description": "Sends the recording link. Returns 202 + job_id at once; the result takes ~6-10 minutes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"{{ref_bcm}}\",\n  \"matrix_version\": \"V2.2\",\n  \"audio_url\": \"{{audio_bcm}}\",\n  \"content_type\": \"{{type_bcm}}\",\n  \"language\": \"hi-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('ref_bcm', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 accepted', () => pm.response.to.have.status(202));",
+                  "const r = pm.response.json();",
+                  "pm.test('job_id returned', () => pm.expect(r.job_id).to.match(/^eval-[0-9a-f]{12}$/));",
+                  "pm.collectionVariables.set('job_bcm', r.job_id);",
+                  "console.log('job_bcm =', r.job_id, '— now wait ~6-10 min, then send the GET request');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send the same pragati_ref again (duplicate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bcm-pd/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bcm-pd",
+                "evaluations"
+              ]
+            },
+            "description": "Same pragati_ref: 200, same job, nothing reprocessed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"{{ref_bcm}}\",\n  \"matrix_version\": \"V2.2\",\n  \"audio_url\": \"{{audio_bcm}}\",\n  \"content_type\": \"{{type_bcm}}\",\n  \"language\": \"hi-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 duplicate — no second job', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('same job_id', () => pm.expect(r.job_id).to.eql(pm.collectionVariables.get('job_bcm')));",
+                  "pm.test('duplicate flag', () => pm.expect(r.duplicate).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get result",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bcm-pd/evaluations/{{job_bcm}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bcm-pd",
+                "evaluations",
+                "{{job_bcm}}"
+              ]
+            },
+            "description": "Send until status is done or failed. Open the Visualize tab for the scorecard."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "if (r.status === 'processing') {",
+                  "  console.log('Still processing — send this request again in a minute.');",
+                  "} else {",
+                  "  pm.test('finished: done or failed', () => pm.expect(['done', 'failed']).to.include(r.status));",
+                  "  if (r.status === 'done' && !r.not_evaluable) {",
+                  "    pm.test('every matrix item returned (36)', () => pm.expect(r.items.length).to.eql(36));",
+                  "    pm.test('each item has code, label, must, result, score, max', () => r.items.forEach(i =>",
+                  "      pm.expect(i).to.include.keys('code', 'label', 'must', 'result', 'score', 'max')));",
+                  "    pm.test('total out of 100 and a verdict', () => { pm.expect(r.total.max).to.eql(100); pm.expect(['pass', 'fail']).to.include(r.verdict); });",
+                  "    pm.test('no 10-digit mobile number outside the transcript', () => {",
+                  "      const copy = Object.assign({}, r); delete copy.transcript;",
+                  "      pm.expect(JSON.stringify(copy)).to.not.match(/(?<!\\d)[6-9]\\d{9}(?!\\d)/);",
+                  "    });",
+                  "  }",
+                  "}",
+                  "",
+                  "const tpl = `<style>body{font:14px system-ui}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left;vertical-align:top}.Yes{color:#0a7d3c;font-weight:600}.Half{color:#b07c00;font-weight:600}.No{color:#c0261f;font-weight:600}</style>",
+                  "<h3>{{recording_type}} · {{matrix_version}} — {{status}}</h3>",
+                  "{{#if total}}<p><b>Score {{total.score}} / {{total.max}}</b> · verdict <b>{{verdict}}</b> · {{grade}} · {{duration_sec}} s · {{model}}</p>{{/if}}",
+                  "{{#if reason}}<p><b>Not evaluable:</b> {{reason}}</p>{{/if}}{{#if error}}<p><b>Error:</b> {{error}}</p>{{/if}}",
+                  "{{#if must_failed}}<p>MUST items not fully covered: {{#each must_failed}}{{this}} {{/each}}</p>{{/if}}",
+                  "<table><tr><th>Item</th><th>MUST</th><th>Result</th><th>Points</th><th>Note</th></tr>",
+                  "{{#each items}}<tr><td><b>{{code}}</b> {{section}}</td><td>{{#if must}}★{{/if}}</td><td class=\"{{result}}\">{{result}}</td><td>{{score}} / {{max}}</td><td>{{note}}</td></tr>{{/each}}</table>",
+                  "{{#if red_flags}}<h4>Red flags</h4><ul>{{#each red_flags}}<li>{{code}} — {{title}}</li>{{/each}}</ul>{{/if}}`;",
+                  "pm.visualizer.set(tpl, r);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get via another type's endpoint (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bm-fi/evaluations/{{job_bcm}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bm-fi",
+                "evaluations",
+                "{{job_bcm}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 on the wrong type endpoint', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2 · BM Audio FI (V2.1, 25 items)",
+      "description": "BM's phone call.",
+      "item": [
+        {
+          "name": "Send recording",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bm-fi/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bm-fi",
+                "evaluations"
+              ]
+            },
+            "description": "Sends the recording link. Returns 202 + job_id at once; the result takes ~6-10 minutes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"{{ref_bm}}\",\n  \"matrix_version\": \"V2.1\",\n  \"audio_url\": \"{{audio_bm}}\",\n  \"content_type\": \"{{type_bm}}\",\n  \"language\": \"hi-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('ref_bm', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 accepted', () => pm.response.to.have.status(202));",
+                  "const r = pm.response.json();",
+                  "pm.test('job_id returned', () => pm.expect(r.job_id).to.match(/^eval-[0-9a-f]{12}$/));",
+                  "pm.collectionVariables.set('job_bm', r.job_id);",
+                  "console.log('job_bm =', r.job_id, '— now wait ~6-10 min, then send the GET request');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send the same pragati_ref again (duplicate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bm-fi/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bm-fi",
+                "evaluations"
+              ]
+            },
+            "description": "Same pragati_ref: 200, same job, nothing reprocessed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"{{ref_bm}}\",\n  \"matrix_version\": \"V2.1\",\n  \"audio_url\": \"{{audio_bm}}\",\n  \"content_type\": \"{{type_bm}}\",\n  \"language\": \"hi-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 duplicate — no second job', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('same job_id', () => pm.expect(r.job_id).to.eql(pm.collectionVariables.get('job_bm')));",
+                  "pm.test('duplicate flag', () => pm.expect(r.duplicate).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get result",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bm-fi/evaluations/{{job_bm}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bm-fi",
+                "evaluations",
+                "{{job_bm}}"
+              ]
+            },
+            "description": "Send until status is done or failed. Open the Visualize tab for the scorecard."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "if (r.status === 'processing') {",
+                  "  console.log('Still processing — send this request again in a minute.');",
+                  "} else {",
+                  "  pm.test('finished: done or failed', () => pm.expect(['done', 'failed']).to.include(r.status));",
+                  "  if (r.status === 'done' && !r.not_evaluable) {",
+                  "    pm.test('every matrix item returned (25)', () => pm.expect(r.items.length).to.eql(25));",
+                  "    pm.test('each item has code, label, must, result, score, max', () => r.items.forEach(i =>",
+                  "      pm.expect(i).to.include.keys('code', 'label', 'must', 'result', 'score', 'max')));",
+                  "    pm.test('total out of 100 and a verdict', () => { pm.expect(r.total.max).to.eql(100); pm.expect(['pass', 'fail']).to.include(r.verdict); });",
+                  "    pm.test('no 10-digit mobile number outside the transcript', () => {",
+                  "      const copy = Object.assign({}, r); delete copy.transcript;",
+                  "      pm.expect(JSON.stringify(copy)).to.not.match(/(?<!\\d)[6-9]\\d{9}(?!\\d)/);",
+                  "    });",
+                  "  }",
+                  "}",
+                  "",
+                  "const tpl = `<style>body{font:14px system-ui}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left;vertical-align:top}.Yes{color:#0a7d3c;font-weight:600}.Half{color:#b07c00;font-weight:600}.No{color:#c0261f;font-weight:600}</style>",
+                  "<h3>{{recording_type}} · {{matrix_version}} — {{status}}</h3>",
+                  "{{#if total}}<p><b>Score {{total.score}} / {{total.max}}</b> · verdict <b>{{verdict}}</b> · {{grade}} · {{duration_sec}} s · {{model}}</p>{{/if}}",
+                  "{{#if reason}}<p><b>Not evaluable:</b> {{reason}}</p>{{/if}}{{#if error}}<p><b>Error:</b> {{error}}</p>{{/if}}",
+                  "{{#if must_failed}}<p>MUST items not fully covered: {{#each must_failed}}{{this}} {{/each}}</p>{{/if}}",
+                  "<table><tr><th>Item</th><th>MUST</th><th>Result</th><th>Points</th><th>Note</th></tr>",
+                  "{{#each items}}<tr><td><b>{{code}}</b> {{section}}</td><td>{{#if must}}★{{/if}}</td><td class=\"{{result}}\">{{result}}</td><td>{{score}} / {{max}}</td><td>{{note}}</td></tr>{{/each}}</table>",
+                  "{{#if red_flags}}<h4>Red flags</h4><ul>{{#each red_flags}}<li>{{code}} — {{title}}</li>{{/each}}</ul>{{/if}}`;",
+                  "pm.visualizer.set(tpl, r);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get via another type's endpoint (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/rcm-pd/evaluations/{{job_bm}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rcm-pd",
+                "evaluations",
+                "{{job_bm}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 on the wrong type endpoint', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3 · RCM Audio PD (V2.1, 35 items)",
+      "description": "RCM's phone call (wav).",
+      "item": [
+        {
+          "name": "Send recording",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/rcm-pd/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rcm-pd",
+                "evaluations"
+              ]
+            },
+            "description": "Sends the recording link. Returns 202 + job_id at once; the result takes ~6-10 minutes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"{{ref_rcm}}\",\n  \"matrix_version\": \"V2.1\",\n  \"audio_url\": \"{{audio_rcm}}\",\n  \"content_type\": \"{{type_rcm}}\",\n  \"language\": \"hi-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('ref_rcm', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 accepted', () => pm.response.to.have.status(202));",
+                  "const r = pm.response.json();",
+                  "pm.test('job_id returned', () => pm.expect(r.job_id).to.match(/^eval-[0-9a-f]{12}$/));",
+                  "pm.collectionVariables.set('job_rcm', r.job_id);",
+                  "console.log('job_rcm =', r.job_id, '— now wait ~6-10 min, then send the GET request');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send the same pragati_ref again (duplicate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/rcm-pd/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rcm-pd",
+                "evaluations"
+              ]
+            },
+            "description": "Same pragati_ref: 200, same job, nothing reprocessed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"{{ref_rcm}}\",\n  \"matrix_version\": \"V2.1\",\n  \"audio_url\": \"{{audio_rcm}}\",\n  \"content_type\": \"{{type_rcm}}\",\n  \"language\": \"hi-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 duplicate — no second job', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('same job_id', () => pm.expect(r.job_id).to.eql(pm.collectionVariables.get('job_rcm')));",
+                  "pm.test('duplicate flag', () => pm.expect(r.duplicate).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get result",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/rcm-pd/evaluations/{{job_rcm}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rcm-pd",
+                "evaluations",
+                "{{job_rcm}}"
+              ]
+            },
+            "description": "Send until status is done or failed. Open the Visualize tab for the scorecard."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "if (r.status === 'processing') {",
+                  "  console.log('Still processing — send this request again in a minute.');",
+                  "} else {",
+                  "  pm.test('finished: done or failed', () => pm.expect(['done', 'failed']).to.include(r.status));",
+                  "  if (r.status === 'done' && !r.not_evaluable) {",
+                  "    pm.test('every matrix item returned (35)', () => pm.expect(r.items.length).to.eql(35));",
+                  "    pm.test('each item has code, label, must, result, score, max', () => r.items.forEach(i =>",
+                  "      pm.expect(i).to.include.keys('code', 'label', 'must', 'result', 'score', 'max')));",
+                  "    pm.test('total out of 100 and a verdict', () => { pm.expect(r.total.max).to.eql(100); pm.expect(['pass', 'fail']).to.include(r.verdict); });",
+                  "    pm.test('no 10-digit mobile number outside the transcript', () => {",
+                  "      const copy = Object.assign({}, r); delete copy.transcript;",
+                  "      pm.expect(JSON.stringify(copy)).to.not.match(/(?<!\\d)[6-9]\\d{9}(?!\\d)/);",
+                  "    });",
+                  "  }",
+                  "}",
+                  "",
+                  "const tpl = `<style>body{font:14px system-ui}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left;vertical-align:top}.Yes{color:#0a7d3c;font-weight:600}.Half{color:#b07c00;font-weight:600}.No{color:#c0261f;font-weight:600}</style>",
+                  "<h3>{{recording_type}} · {{matrix_version}} — {{status}}</h3>",
+                  "{{#if total}}<p><b>Score {{total.score}} / {{total.max}}</b> · verdict <b>{{verdict}}</b> · {{grade}} · {{duration_sec}} s · {{model}}</p>{{/if}}",
+                  "{{#if reason}}<p><b>Not evaluable:</b> {{reason}}</p>{{/if}}{{#if error}}<p><b>Error:</b> {{error}}</p>{{/if}}",
+                  "{{#if must_failed}}<p>MUST items not fully covered: {{#each must_failed}}{{this}} {{/each}}</p>{{/if}}",
+                  "<table><tr><th>Item</th><th>MUST</th><th>Result</th><th>Points</th><th>Note</th></tr>",
+                  "{{#each items}}<tr><td><b>{{code}}</b> {{section}}</td><td>{{#if must}}★{{/if}}</td><td class=\"{{result}}\">{{result}}</td><td>{{score}} / {{max}}</td><td>{{note}}</td></tr>{{/each}}</table>",
+                  "{{#if red_flags}}<h4>Red flags</h4><ul>{{#each red_flags}}<li>{{code}} — {{title}}</li>{{/each}}</ul>{{/if}}`;",
+                  "pm.visualizer.set(tpl, r);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get via another type's endpoint (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bm-fi/evaluations/{{job_rcm}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bm-fi",
+                "evaluations",
+                "{{job_rcm}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 on the wrong type endpoint', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4 · RCM Audio PD — AAC file (converted)",
+      "description": "WhatsApp-style .aac, converted to MP3 first.",
+      "item": [
+        {
+          "name": "Send recording",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/rcm-pd/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rcm-pd",
+                "evaluations"
+              ]
+            },
+            "description": "Sends the recording link. Returns 202 + job_id at once; the result takes ~6-10 minutes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"{{ref_aac}}\",\n  \"matrix_version\": \"V2.1\",\n  \"audio_url\": \"{{audio_aac}}\",\n  \"content_type\": \"{{type_aac}}\",\n  \"language\": \"hi-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('ref_aac', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('202 accepted', () => pm.response.to.have.status(202));",
+                  "const r = pm.response.json();",
+                  "pm.test('job_id returned', () => pm.expect(r.job_id).to.match(/^eval-[0-9a-f]{12}$/));",
+                  "pm.collectionVariables.set('job_aac', r.job_id);",
+                  "console.log('job_aac =', r.job_id, '— now wait ~6-10 min, then send the GET request');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send the same pragati_ref again (duplicate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/rcm-pd/evaluations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rcm-pd",
+                "evaluations"
+              ]
+            },
+            "description": "Same pragati_ref: 200, same job, nothing reprocessed.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pragati_ref\": \"{{ref_aac}}\",\n  \"matrix_version\": \"V2.1\",\n  \"audio_url\": \"{{audio_aac}}\",\n  \"content_type\": \"{{type_aac}}\",\n  \"language\": \"hi-IN\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 duplicate — no second job', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test('same job_id', () => pm.expect(r.job_id).to.eql(pm.collectionVariables.get('job_aac')));",
+                  "pm.test('duplicate flag', () => pm.expect(r.duplicate).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get result",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/rcm-pd/evaluations/{{job_aac}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "rcm-pd",
+                "evaluations",
+                "{{job_aac}}"
+              ]
+            },
+            "description": "Send until status is done or failed. Open the Visualize tab for the scorecard."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "if (r.status === 'processing') {",
+                  "  console.log('Still processing — send this request again in a minute.');",
+                  "} else {",
+                  "  pm.test('finished: done or failed', () => pm.expect(['done', 'failed']).to.include(r.status));",
+                  "  if (r.status === 'done' && !r.not_evaluable) {",
+                  "    pm.test('every matrix item returned (35)', () => pm.expect(r.items.length).to.eql(35));",
+                  "    pm.test('each item has code, label, must, result, score, max', () => r.items.forEach(i =>",
+                  "      pm.expect(i).to.include.keys('code', 'label', 'must', 'result', 'score', 'max')));",
+                  "    pm.test('total out of 100 and a verdict', () => { pm.expect(r.total.max).to.eql(100); pm.expect(['pass', 'fail']).to.include(r.verdict); });",
+                  "    pm.test('no 10-digit mobile number outside the transcript', () => {",
+                  "      const copy = Object.assign({}, r); delete copy.transcript;",
+                  "      pm.expect(JSON.stringify(copy)).to.not.match(/(?<!\\d)[6-9]\\d{9}(?!\\d)/);",
+                  "    });",
+                  "  }",
+                  "}",
+                  "",
+                  "const tpl = `<style>body{font:14px system-ui}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left;vertical-align:top}.Yes{color:#0a7d3c;font-weight:600}.Half{color:#b07c00;font-weight:600}.No{color:#c0261f;font-weight:600}</style>",
+                  "<h3>{{recording_type}} · {{matrix_version}} — {{status}}</h3>",
+                  "{{#if total}}<p><b>Score {{total.score}} / {{total.max}}</b> · verdict <b>{{verdict}}</b> · {{grade}} · {{duration_sec}} s · {{model}}</p>{{/if}}",
+                  "{{#if reason}}<p><b>Not evaluable:</b> {{reason}}</p>{{/if}}{{#if error}}<p><b>Error:</b> {{error}}</p>{{/if}}",
+                  "{{#if must_failed}}<p>MUST items not fully covered: {{#each must_failed}}{{this}} {{/each}}</p>{{/if}}",
+                  "<table><tr><th>Item</th><th>MUST</th><th>Result</th><th>Points</th><th>Note</th></tr>",
+                  "{{#each items}}<tr><td><b>{{code}}</b> {{section}}</td><td>{{#if must}}★{{/if}}</td><td class=\"{{result}}\">{{result}}</td><td>{{score}} / {{max}}</td><td>{{note}}</td></tr>{{/each}}</table>",
+                  "{{#if red_flags}}<h4>Red flags</h4><ul>{{#each red_flags}}<li>{{code}} — {{title}}</li>{{/each}}</ul>{{/if}}`;",
+                  "pm.visualizer.set(tpl, r);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get via another type's endpoint (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-api-key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/v1/bm-fi/evaluations/{{job_aac}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "v1",
+                "bm-fi",
+                "evaluations",
+                "{{job_aac}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('404 on the wrong type endpoint', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "ref_bcm",
+      "value": ""
+    },
+    {
+      "key": "ref_bm",
+      "value": ""
+    },
+    {
+      "key": "ref_rcm",
+      "value": ""
+    },
+    {
+      "key": "ref_aac",
+      "value": ""
+    },
+    {
+      "key": "job_bcm",
+      "value": ""
+    },
+    {
+      "key": "job_bm",
+      "value": ""
+    },
+    {
+      "key": "job_rcm",
+      "value": ""
+    },
+    {
+      "key": "job_aac",
+      "value": ""
+    }
+  ]
+}
