@@ -132,6 +132,62 @@ _MOBILE  = re.compile(r'(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)')
 _AADHAAR = re.compile(r'(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)')
 _PAN     = re.compile(r'\b[A-Z]{5}\d{4}[A-Z]\b')
 _NOT_A_NAME = {'not stated', 'not known', 'not given', 'n/a', 'na', 'unknown', ''}
+# Part of a phone number next to the words that introduce one ("partial digits: 825307").
+_PARTIAL_NUMBER = re.compile(r'((?:mobile|phone|number|no\.|digits|नंबर|नम्बर|मोबाइल|फोन)\W{0,12})((?:\d[\s-]?){5,9}\d)(?!\d)', re.I)
+
+# Names are heard in Devanagari but the model writes notes in English
+# ("जगदीश" -> "Jagdish", "सुनील राय" -> "Sunil Ray"): match across scripts.
+_DEV = dict(zip('कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहळ',
+                ['k', 'kh', 'g', 'gh', 'n', 'ch', 'chh', 'j', 'jh', 'n', 't', 'th', 'd', 'dh', 'n', 't', 'th', 'd',
+                 'dh', 'n', 'p', 'ph', 'b', 'bh', 'm', 'y', 'r', 'l', 'v', 'sh', 'sh', 's', 'h', 'l']))
+_MATRA = {'ा': 'a', 'ि': 'i', 'ी': 'i', 'ु': 'u', 'ू': 'u', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', 'ृ': 'ri', 'ॅ': 'e', 'ॉ': 'o'}
+_VOWEL = {'अ': 'a', 'आ': 'a', 'इ': 'i', 'ई': 'i', 'उ': 'u', 'ऊ': 'u', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au', 'ऋ': 'ri'}
+_WORD = re.compile(r'[A-Za-z]+|[ऀ-ॿ]+')
+
+
+def _latin(word: str) -> str:
+    """Devanagari -> rough Latin (inherent 'a', final schwa dropped); Latin unchanged."""
+    if not re.search(r'[ऀ-ॿ]', word):
+        return word
+    out, i = [], 0
+    while i < len(word):
+        ch, nxt = word[i], word[i + 1:i + 2]
+        if ch in _DEV:
+            out.append(_DEV[ch])
+            if nxt not in _MATRA and nxt not in ('्', '़') and i + 1 < len(word):
+                out.append('a')
+        elif ch in _MATRA:
+            out.append(_MATRA[ch])
+        elif ch in _VOWEL:
+            out.append(_VOWEL[ch])
+        elif ch in 'ंँ':
+            out.append('n')
+        i += 1
+    return ''.join(out)
+
+
+def _norm(word: str) -> str:
+    w = _latin(word).lower()
+    for a, b in (('aa', 'a'), ('ee', 'i'), ('oo', 'u'), ('w', 'v'), ('ph', 'f'), ('chh', 'c'), ('ch', 'c'),
+                 ('sh', 's'), ('kh', 'k'), ('gh', 'g'), ('th', 't'), ('dh', 'd'), ('bh', 'b'), ('jh', 'j'), ('z', 'j')):
+        w = w.replace(a, b)
+    return w
+
+
+def _skeleton(word: str) -> str:
+    s = re.sub(r'[aeiouhy]', '', _norm(word))
+    return re.sub(r'(.)\1+', r'\1', s)
+
+
+def _is_name(token: str, part: str) -> bool:
+    import difflib
+    if re.fullmatch(r'[A-Za-z]+', token) and not token[0].isupper():
+        return False                                   # names in English notes are capitalised
+    a, b = _norm(token), _norm(part)
+    if len(a) < 3:
+        return False
+    sk = _skeleton(part)
+    return (len(sk) >= 3 and _skeleton(token) == sk) or difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
 
 
 def mask(text, names=()):
@@ -140,9 +196,26 @@ def mask(text, names=()):
     text = _MOBILE.sub('[mobile]', str(text))
     text = _AADHAAR.sub('[id]', text)
     text = _PAN.sub('[pan]', text)
+    text = _PARTIAL_NUMBER.sub(lambda m: m.group(1) + '[mobile]', text)
     for name in names:
         text = text.replace(name, '[customer]')
-    return text
+    firsts = {n.split()[0] for n in names if n.split()}
+    rest = {p for n in names for p in n.split()[1:]}
+    if not firsts:
+        return text
+    out, last, prev_masked = [], 0, False
+    for m in _WORD.finditer(text):
+        tok, gap = m.group(), text[last:m.start()]
+        hit = any(_is_name(tok, p) for p in firsts)
+        # A surname ("Ray" / "Rai" for "राय") only right after a masked first name,
+        # so "Ray of light" or a common surname elsewhere is left alone.
+        if not hit and prev_masked and gap.strip() == '':
+            hit = any(_is_name(tok, p) or (_skeleton(p) and _skeleton(tok) == _skeleton(p)) for p in rest)
+        out.append(gap + ('[customer]' if hit else tok))
+        prev_masked = hit
+        last = m.end()
+    out.append(text[last:])
+    return re.sub(r'\[customer\](\s*\[customer\])+', '[customer]', ''.join(out))
 
 
 def customer_names(*headers) -> list:

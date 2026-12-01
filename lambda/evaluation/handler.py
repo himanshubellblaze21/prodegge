@@ -761,8 +761,14 @@ def clean_note(note: str, score: str) -> str:
     no internal audit text, never cut mid-word (Prodigee review, P7).
     """
     text = re.sub(r'\s+', ' ', str(note or '')).strip()
+    # Keep timestamps as plain times ("at [01:12]" -> "at 01:12"): dropping them
+    # with the other brackets left notes reading "Led by officer at ."
+    text = re.sub(r'\[(\d{1,2}:\d{2}(?:\s*[–-]\s*\d{1,2}:\d{2})?)\]', r'\1', text)
     # Drop bracketed internal remarks the pipeline used to append.
     text = re.sub(r'\[[^\]]*\]', '', text).strip()
+    text = re.sub(r'\s{2,}', ' ', text)
+    text = re.sub(r'\s+([.,;:])', r'\1', text)
+    text = re.sub(r'\b(?:at|near|around|from)\s*([.,;:]|$)', r'\1', text).strip()
     if _INTERNAL_NOTE.search(text):
         sentences = [s.strip() for s in re.split(r'(?<=[.;])\s+', text) if s.strip()]
         text = ' '.join(s for s in sentences if not _INTERNAL_NOTE.search(s)).strip()

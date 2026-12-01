@@ -140,6 +140,19 @@ both = p.customer_names({'customer_name': 'Not given'}, {'customer_name': 'ज�
 check("name heard in the audio is masked in both spellings",
       p.mask('मेरा नाम जगदीश है — Jagdish ji, loan 7 lakh', both), 'मेरा नाम [customer] है — [customer] ji, loan 7 lakh')
 
+# UAT 2 Dec 2026 (Postman run): names heard in Devanagari were written in
+# English in notes ("Jagdish", "Sunil Ray"), and part of a mobile number.
+for text, heard, want in (
+        ('A1: customer Jagdish, village Bandriha Hut', 'जगदीश', 'A1: customer [customer], village Bandriha Hut'),
+        ('Borrower identity established as Sunil Ray; only partial digits: 825307', 'सुनील राय',
+         'Borrower identity established as [customer]; only partial digits: [mobile]'),
+        ('Dharmendra confirmed the loan; Dharmender ji agreed', 'धर्मेंद्र', '[customer] confirmed the loan; [customer] ji agreed'),
+        ('Jagdeesh said ₹7 lakh', 'जगदीश', '[customer] said ₹7 lakh'),
+        ('Main business: kirana. Not said: Ram, stock.', 'राम', 'Main business: kirana. Not said: [customer], stock.'),
+        ('BCM Satish Yadav visited; Mohan Lal is the neighbour', 'सुनील राय', 'BCM Satish Yadav visited; Mohan Lal is the neighbour'),
+        ('डेट 2392026, loan ₹8,00,000, 800000 bricks, Ray of light', 'सुनील राय', 'डेट 2392026, loan ₹8,00,000, 800000 bricks, Ray of light')):
+    check(f"cross-script mask: {text[:38]}…", p.mask(text, p.customer_names({'customer_name': heard})), want)
+
 print("\nretry schedule — 1, 5, 15, 60 min, then hourly, for 24 h")
 t0 = 1_000_000.0
 check("delays after attempts 1-5", [p.next_retry(t0, n, t0) - t0 for n in range(1, 6)], [60, 300, 900, 3600, 3600])
