@@ -131,7 +131,7 @@ def update(item: dict, **fields):
 _MOBILE  = re.compile(r'(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)')
 _AADHAAR = re.compile(r'(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)')
 _PAN     = re.compile(r'\b[A-Z]{5}\d{4}[A-Z]\b')
-_NOT_A_NAME = {'not stated', 'not known', 'n/a', 'na', 'unknown', ''}
+_NOT_A_NAME = {'not stated', 'not known', 'not given', 'n/a', 'na', 'unknown', ''}
 
 
 def mask(text, names=()):
@@ -145,14 +145,30 @@ def mask(text, names=()):
     return text
 
 
-def customer_names(result: dict) -> list:
-    """The customer's name as the evaluation heard it — full name and first name."""
-    raw = str((result.get('header') or {}).get('customer_name') or '')
-    raw = re.sub(r'\(.*?\)', '', raw).strip()
-    if raw.lower() in _NOT_A_NAME:
-        return []
-    parts = [raw] + [p for p in raw.split()[:1] if len(p) >= 3]
-    return sorted(set(parts), key=len, reverse=True)
+def customer_names(*headers) -> list:
+    """The customer's name as the evaluation heard it, in every spelling it gave
+    ("जगदीश (Jagdish)" -> जगदीश and Jagdish): each full name and its first word."""
+    parts = set()
+    for header in headers:
+        heard = str((header or {}).get('customer_name') or '').replace('(from audio)', '')
+        for name in [re.sub(r'\(.*?\)', '', heard)] + re.findall(r'\(([^)]*)\)', heard):
+            name = name.strip()
+            if name.lower() in _NOT_A_NAME:
+                continue
+            parts.add(name)
+            parts.update(p for p in name.split()[:1] if len(p) >= 3)
+    return sorted(parts, key=len, reverse=True)
+
+
+def heard_header(item: dict) -> dict:
+    """The header the model heard in the audio (raw outputs) — the customer's name
+    lives here even when the stored header carries only what the request gave."""
+    try:
+        raw = json.loads(s3.get_object(Bucket=REPORTS_BUCKET,
+                                       Key=f"evaluations/{item['evaluation_id']}/raw-model-outputs.json")['Body'].read())
+        return raw.get('header') or {}
+    except Exception:  # noqa: BLE001 — older or not-evaluable results have none
+        return {}
 
 
 # ── Result in Pragati's format ────────────────────────────────────────────────
@@ -191,7 +207,7 @@ def build_result(item: dict) -> dict:
         return out
 
     result = json.loads(s3.get_object(Bucket=REPORTS_BUCKET, Key=item['result_s3_key'])['Body'].read())
-    names = customer_names(result)
+    names = customer_names(result.get('header'), heard_header(item))
     if result.get('not_evaluable'):
         # Not scored on purpose — e.g. a "BCM PD" that is really an interview, or
         # (live mode) a recording outside the length / same-day rule. Say why;
@@ -351,7 +367,9 @@ def create_job(event, context, fixed_type=None):
         'pragati_ref': ref, 'recording_type': rtype, 'matrix_version': version,
         'call_type': CALL_TYPES[rtype], 'scorecard_version': MATRIX_VERSIONS[(rtype, version)],
         'language_code': str(body.get('language') or 'hi-IN'), 'application_id': f'PRAGATI-{job_id[5:]}',
-        'customer_name': 'Not given', 'status': 'RECEIVED', 'callback_status': 'PENDING',
+        # No customer_name: Pragati sends none, and the evaluation must record the
+        # name it hears so that it can be masked in what we return.
+        'status': 'RECEIVED', 'callback_status': 'PENDING',
         'callback_attempts': 0,
         'expires_at': int(time.time()) + (RETENTION_DAYS + 1) * 86400,   # DynamoDB TTL backstop
     }

@@ -127,12 +127,18 @@ check("every mapped scorecard exists", all(v in scorecards.registry()['versions'
 check("job id is deterministic", p.job_id_for('abc') == p.job_id_for('abc') != p.job_id_for('abd'), True)
 
 print("\nmasking — no customer name, PAN or mobile outside the transcript")
-names = p.customer_names({'header': {'customer_name': 'सुनील राय'}})
+names = p.customer_names({'customer_name': 'सुनील राय'})
 check("mobile, PAN, Aadhaar and name masked",
       p.mask('सुनील राय ने 98765 43210 दिया, PAN ABCDE1234F, आधार 1234 5678 9012; सुनील जी', names),
       '[customer] ने [mobile] दिया, PAN [pan], आधार [id]; [customer] जी')
 check("rupee amounts are left alone", p.mask('₹8,00,000 और ₹15,000 EMI'), '₹8,00,000 और ₹15,000 EMI')
-check("'Not stated' is not treated as a name", p.customer_names({'header': {'customer_name': 'Not stated'}}), [])
+check("'Not stated' / 'Not given' are not names",
+      p.customer_names({'customer_name': 'Not stated'}, {'customer_name': 'Not given'}), [])
+# UAT 1 Dec 2026: the stored header said "Not given", the name heard was only in the
+# raw outputs, and "जगदीश (Jagdish)" reached the evidence unmasked.
+both = p.customer_names({'customer_name': 'Not given'}, {'customer_name': 'जगदीश (Jagdish)'})
+check("name heard in the audio is masked in both spellings",
+      p.mask('मेरा नाम जगदीश है — Jagdish ji, loan 7 lakh', both), 'मेरा नाम [customer] है — [customer] ji, loan 7 lakh')
 
 print("\nretry schedule — 1, 5, 15, 60 min, then hourly, for 24 h")
 t0 = 1_000_000.0
@@ -151,6 +157,8 @@ item = next(iter(p.table.items.values()))
 check("job stored with call type, scorecard and no audio link",
       (item['call_type'], item['scorecard_version'], 'audio_url' in item, item['source']),
       ('BCM_PHYSICAL_PD', '2', False, 'pragati'))
+check("no placeholder customer_name stored (the evaluation must record the heard name)",
+      'customer_name' in item, False)
 check("download handed to an async ingest call",
       [(f, c['action'], c['audio_url'] == GOOD['audio_url']) for f, c in p.lam.calls],
       [('audio-pd-pragati-dev', 'ingest', True)])
@@ -206,7 +214,7 @@ check("expired link -> job FAILED with the reason", (item['status'], 'download f
 print("\nresult in Pragati's format")
 rubric = scorecards.config('BCM_PHYSICAL_PD', '2')
 result = {'evaluator_model': 'global.anthropic.claude-haiku-4-5-20251001-v1:0', 'duration_seconds': 1012,
-          'header': {'customer_name': 'सुनील राय'},
+          'header': {'customer_name': 'Not given'},
           'items': [{'id': 'D5', 'score': 'Half', 'pts_scored': 2.0,
                      'evidence': 'सुनील राय बोले 15,000 भर देंगे, मोबाइल 9876543210',
                      'note': 'Not said: EMI of the loan asked.'}],
@@ -214,7 +222,8 @@ result = {'evaluator_model': 'global.anthropic.claude-haiku-4-5-20251001-v1:0', 
           'red_flags': [{'code': 'PD-RF-4', 'title': 'Hand loan not in CRIF'}], 'segment_roles': ['Officer', 'Customer']}
 transcript = {'segments': [{'start': 0, 'end': 4, 'speaker': 'Speaker 1', 'text': 'नमस्ते'},
                            {'start': 65, 'end': 70, 'speaker': 'Speaker 2', 'text': 'जी सुनील राय'}]}
-p.s3 = FakeS3({('rep', 'evaluations/x/evaluation-result.json'): result, ('tx', 'transcripts/x/transcript.json'): transcript})
+p.s3 = FakeS3({('rep', 'evaluations/x/evaluation-result.json'): result, ('tx', 'transcripts/x/transcript.json'): transcript,
+               ('rep', f"evaluations/{item['evaluation_id']}/raw-model-outputs.json"): {'header': {'customer_name': 'सुनील राय'}}})
 done = {**item, 'status': 'COMPLETED', 'result_s3_key': 'evaluations/x/evaluation-result.json',
         'transcript_s3_key': 'transcripts/x/transcript.json', 'call_type': 'BCM_PHYSICAL_PD', 'scorecard_version': '2'}
 out = p.build_result(done)
