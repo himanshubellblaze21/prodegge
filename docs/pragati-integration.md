@@ -14,7 +14,23 @@ a field in the request.
 
 ## 1. Pragati → us: score a recording
 
-`POST /v1/evaluations` · header `x-api-key` · JSON body:
+One endpoint per recording type — the path fixes the type and its matrix
+(template). Same request, response and result format on all three:
+
+| Recording | Send | Fetch the result |
+|---|---|---|
+| BCM Physical PD | `POST /v1/bcm-pd/evaluations` | `GET /v1/bcm-pd/evaluations/{job_id}` |
+| BM Audio FI | `POST /v1/bm-fi/evaluations` | `GET /v1/bm-fi/evaluations/{job_id}` |
+| RCM Audio PD | `POST /v1/rcm-pd/evaluations` | `GET /v1/rcm-pd/evaluations/{job_id}` |
+
+On these, `recording_type` may be left out; if sent it must match the path
+(a mismatch is 400, so a recording is never scored on the wrong template).
+Each GET finds only its own type's jobs (others: 404). The generic
+`POST /v1/evaluations` / `GET /v1/evaluations/{job_id}` with `recording_type`
+in the body works too. All results go to the one Pragati webhook;
+`recording_type` in the result says which template it was scored on.
+
+Header `x-api-key` · JSON body:
 
 ```json
 {"pragati_ref": "7f9c2b1e-1111-4a2b-9c3d-abcdef012345",
@@ -81,7 +97,8 @@ return 200.
 
 ## 3. Pragati → us: fetch a result
 
-`GET /v1/evaluations/{job_id}` · header `x-api-key`
+`GET /v1/bcm-pd/evaluations/{job_id}` (or `/bm-fi/`, `/rcm-pd/`, or the
+generic `/v1/evaluations/{job_id}`) · header `x-api-key`
 
 - `200` with the same body as the callback once the job is done or failed;
   `200 {"status": "processing"}` while it runs; `404` for an unknown `job_id`.

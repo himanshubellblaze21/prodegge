@@ -105,7 +105,10 @@ def main(code_only, package_only=False):
         or apigw.create_integration(ApiId=api_id, IntegrationType='AWS_PROXY', IntegrationUri=fn_arn,
                                     PayloadFormatVersion='2.0', TimeoutInMillis=29000)
     have = {r['RouteKey'] for r in apigw.get_routes(ApiId=api_id)['Items']}
-    for route in ('POST /v1/evaluations', 'GET /v1/evaluations/{job_id}', 'POST /v1/mock-callback'):
+    routes = ['POST /v1/evaluations', 'GET /v1/evaluations/{job_id}', 'POST /v1/mock-callback']
+    for t in ('bcm-pd', 'bm-fi', 'rcm-pd'):     # one endpoint per recording type
+        routes += [f'POST /v1/{t}/evaluations', f'GET /v1/{t}/evaluations/{{job_id}}']
+    for route in routes:
         if route not in have:
             apigw.create_route(ApiId=api_id, RouteKey=route, Target=f"integrations/{integ['IntegrationId']}")
     throttle = {'ThrottlingRateLimit': 10.0, 'ThrottlingBurstLimit': 20}

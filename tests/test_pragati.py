@@ -160,6 +160,29 @@ check("same pragati_ref again -> 200, same job, nothing new", (code, r['job_id']
 check("GET while processing", api('GET /v1/evaluations/{job_id}', job_id=job)[1]['status'], 'processing')
 check("GET unknown job -> 404", api('GET /v1/evaluations/{job_id}', job_id='eval-000000000000')[0], 404)
 
+print("\none endpoint per recording type — /v1/bcm-pd, /v1/bm-fi, /v1/rcm-pd")
+for path, rtype, version, call_type in (('bcm-pd', 'bcm_pd', 'V2.2', 'BCM_PHYSICAL_PD'),
+                                        ('bm-fi', 'bm_fi', 'V2.1', 'BM_AUDIO_FI'),
+                                        ('rcm-pd', 'rcm_pd', 'V2.1', 'RCM_AUDIO_PD')):
+    body = {k: v for k, v in GOOD.items() if k != 'recording_type'}
+    body.update(pragati_ref=f'typed-{path}', matrix_version=version)
+    code, r = api(f'POST /v1/{path}/evaluations', body)
+    stored = next(v for k, v in p.table.items.items() if k[0] == r.get('job_id'))
+    check(f"POST /v1/{path}/evaluations without recording_type -> 202, {call_type}",
+          (code, stored['recording_type'], stored['call_type']), (202, rtype, call_type))
+    check(f"GET /v1/{path}/evaluations/{{job_id}} finds its own job",
+          api(f'GET /v1/{path}/evaluations/{{job_id}}', job_id=r['job_id'])[1].get('status'), 'processing')
+    other = 'bm-fi' if path != 'bm-fi' else 'rcm-pd'
+    check(f"its job is not visible on /v1/{other}", api(f'GET /v1/{other}/evaluations/{{job_id}}', job_id=r['job_id'])[0], 404)
+code, r = api('POST /v1/bcm-pd/evaluations', {**GOOD, 'pragati_ref': 'typed-mismatch', 'recording_type': 'bm_fi'})
+check("bm_fi sent to the BCM endpoint -> 400", (code, 'this endpoint is for bcm_pd' in r['error']), (400, True))
+check("matching recording_type on a typed endpoint is fine",
+      api('POST /v1/bcm-pd/evaluations', {**GOOD, 'pragati_ref': 'typed-match'})[0], 202)
+check("BM endpoint refuses a BCM-only matrix (V2.2)",
+      api('POST /v1/bm-fi/evaluations', {k: v for k, v in GOOD.items() if k != 'recording_type'} | {'pragati_ref': 'x2'})[0], 400)
+check("typed endpoints need the key too", api('POST /v1/rcm-pd/evaluations', GOOD, key=None)[0], 401)
+p.lam.calls = p.lam.calls[:1]
+
 print("\ningest — download, store, start the pipeline")
 ingest_call = p.lam.calls[0][1]
 p.urllib.request.urlopen = lambda req, timeout=0: FakeResponse(b'ID3' + b'\0' * 4000)

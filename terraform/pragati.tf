@@ -85,8 +85,12 @@ resource "aws_apigatewayv2_integration" "pragati" {
   timeout_milliseconds   = 29000
 }
 
+# One endpoint per recording type (bcm-pd, bm-fi, rcm-pd) plus the generic one.
 resource "aws_apigatewayv2_route" "pragati" {
-  for_each  = toset(["POST /v1/evaluations", "GET /v1/evaluations/{job_id}", "POST /v1/mock-callback"])
+  for_each = toset(concat(
+    ["POST /v1/evaluations", "GET /v1/evaluations/{job_id}", "POST /v1/mock-callback"],
+    flatten([for t in ["bcm-pd", "bm-fi", "rcm-pd"] : ["POST /v1/${t}/evaluations", "GET /v1/${t}/evaluations/{job_id}"]])
+  ))
   api_id    = aws_apigatewayv2_api.pragati.id
   route_key = each.value
   target    = "integrations/${aws_apigatewayv2_integration.pragati.id}"

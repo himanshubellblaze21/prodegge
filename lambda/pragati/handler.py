@@ -56,6 +56,9 @@ secrets  = boto3.client('secretsmanager', region_name=REGION)
 # scorecard version (scorecards/registry.json). BM and RCM are V2.1 in both
 # v1 and v2; v2 carries the checklist scoring guidance, so V2.1 maps to v2.
 CALL_TYPES = {'bcm_pd': 'BCM_PHYSICAL_PD', 'bm_fi': 'BM_AUDIO_FI', 'rcm_pd': 'RCM_AUDIO_PD'}
+# One endpoint per recording type (/v1/bcm-pd/…, /v1/bm-fi/…, /v1/rcm-pd/…): the
+# path fixes the type and its matrix. /v1/evaluations (type in the body) stays.
+PATH_TYPES = {'bcm-pd': 'bcm_pd', 'bm-fi': 'bm_fi', 'rcm-pd': 'rcm_pd'}
 MATRIX_VERSIONS = {
     ('bcm_pd', 'V2.1'): '1', ('bcm_pd', 'V2.2'): '2',
     ('bm_fi', 'V2.1'): '2', ('rcm_pd', 'V2.1'): '2',
@@ -321,13 +324,18 @@ def validate(body: dict):
     return None
 
 
-def create_job(event, context):
+def create_job(event, context, fixed_type=None):
     try:
         body = json.loads(event.get('body') or '{}')
         if not isinstance(body, dict):
             raise ValueError
     except ValueError:
         return response(400, {'error': 'body must be a JSON object'})
+    if fixed_type:
+        sent = str(body.get('recording_type') or '').strip().lower()
+        if sent and sent != fixed_type:
+            return response(400, {'error': f'this endpoint is for {fixed_type}; recording_type {sent} was sent'})
+        body['recording_type'] = fixed_type
     problem = validate(body)
     if problem:
         return response(400, {'error': problem})
@@ -364,9 +372,11 @@ def public_status(item: dict) -> str:
     return 'processing'
 
 
-def get_result(event):
+def get_result(event, fixed_type=None):
     job_id = ((event.get('pathParameters') or {}).get('job_id') or '').strip()
     item = get_job(job_id) if re.fullmatch(r'eval-[0-9a-f]{12}', job_id) else None
+    if item and fixed_type and item.get('recording_type') != fixed_type:
+        item = None
     if not item:
         return response(404, {'error': 'unknown job_id'})
     if public_status(item) == 'processing':
@@ -534,6 +544,10 @@ def lambda_handler(event, context):
             return create_job(event, context)
         if route == 'GET /v1/evaluations/{job_id}':
             return get_result(event)
+        m = re.fullmatch(r'(POST|GET) /v1/(bcm-pd|bm-fi|rcm-pd)/evaluations(/\{job_id\})?', route)
+        if m and (m.group(1) == 'POST') != bool(m.group(3)):
+            fixed = PATH_TYPES[m.group(2)]
+            return create_job(event, context, fixed) if m.group(1) == 'POST' else get_result(event, fixed)
         return response(404, {'error': 'not found'})
     except Exception as e:  # noqa: BLE001
         print(f"error on {route}: {e}")
