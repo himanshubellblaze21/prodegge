@@ -137,7 +137,18 @@ generic `/v1/evaluations/{job_id}`) · header `x-api-key`
   Lambda executions at once (AWS default for new accounts); the Prodigee prod
   account should raise this before go-live for volumes above a few hundred a day.
 
-## 7. UAT testing before the Pragati webhook is live
+## 7. Trying the API by hand (Postman)
+
+`docs/postman/pragati-uat.postman_collection.json` with the environment
+`docs/postman/pragati-uat.postman_environment.json`. Fill in `api_key` (given
+by phone) and `audio_bcm` / `audio_bm` / `audio_rcm` / `audio_aac` with https
+download links to TEST recordings in Pragati's own storage (valid at least 15
+minutes; set `type_*` to the file's content type if it is not mp3). Then run
+folder 0, "Send recording" in folders 1–4, wait ~6–10 minutes, and "Get result"
+(the Visualize tab shows the scorecard). In production nobody does this by
+hand: Pragati's backend makes the same calls when an officer uploads a recording.
+
+## 8. UAT testing before the Pragati webhook is live
 
 `POST /v1/mock-callback` (UAT only) stands in for Pragati's webhook: it checks
 the signature exactly as Pragati will (5-minute window, HMAC over
